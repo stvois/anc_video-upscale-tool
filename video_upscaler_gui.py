@@ -161,6 +161,7 @@ class VideoUpscalerApp:
         self.install_process: subprocess.Popen[str] | None = None
 
         self._build_ui()
+        self._sync_bitrate_controls()
         self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self.root.after_idle(self._fit_layout))
         self.root.after_idle(self._fit_layout)
         self.scale.trace_add("write", self._refresh_output_hint)
@@ -257,10 +258,12 @@ class VideoUpscalerApp:
         Label(options, text="ProRes 422: 편집용 MOV · 10비트 4:2:2 · CPU 인코딩 · 비트레이트 자동/파일 큼", fg="#666666", anchor="w").pack(fill=X)
         bitrate_row = Frame(options)
         bitrate_row.pack(fill=X, pady=4)
-        Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate).pack(side=LEFT)
+        self.upscale_bitrate_check = Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate)
+        self.upscale_bitrate_check.pack(side=LEFT)
         Label(bitrate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
-        Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7).pack(side=LEFT)
-        Label(options, text="ProRes 422 MOV는 비트레이트 유지 체크 해제 권장 / 최소 Mbps 0 — 프로파일이 비트레이트를 결정합니다.",
+        self.upscale_bitrate_entry = Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7)
+        self.upscale_bitrate_entry.pack(side=LEFT)
+        Label(options, text="ProRes 422 MOV: 유지 체크 자동 해제·잠금 / 최소 Mbps 0 고정 — MP4·MKV 선택 시 다시 활성화됩니다.",
               fg="#2f5d80", anchor="w").pack(fill=X)
         Label(options, text="고속/스트리밍: NVIDIA FP16 · 출력 10비트 · 노이즈/RIFE 끔 · 스트리밍은 PNG/이어하기 캐시 없음", fg="#666666", anchor="w").pack(fill=X)
         detail_row = Frame(options)
@@ -390,10 +393,12 @@ class VideoUpscalerApp:
         Label(options, text="ProRes 422: CPU 인코딩 · 비트레이트 자동(유지 체크 시 최소 검사만) · 압축 품질 메뉴 미적용", fg="#666666", anchor="w").pack(fill=X)
         rate_row = Frame(options)
         rate_row.pack(fill=X, pady=4)
-        Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate).pack(side=LEFT)
+        self.clean_bitrate_check = Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate)
+        self.clean_bitrate_check.pack(side=LEFT)
         Label(rate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
-        Entry(rate_row, textvariable=self.clean_minimum_mbps, width=7).pack(side=LEFT)
-        Label(options, text="ProRes 422 MOV는 비트레이트 유지 체크 해제 권장 / 최소 Mbps 0 — 프로파일이 비트레이트를 결정합니다.",
+        self.clean_bitrate_entry = Entry(rate_row, textvariable=self.clean_minimum_mbps, width=7)
+        self.clean_bitrate_entry.pack(side=LEFT)
+        Label(options, text="ProRes 422 MOV: 유지 체크 자동 해제·잠금 / 최소 Mbps 0 고정 — MP4 선택 시 다시 활성화됩니다.",
               fg="#2f5d80", anchor="w").pack(fill=X)
         extra = Frame(options)
         extra.pack(fill=X, pady=5)
@@ -523,6 +528,7 @@ class VideoUpscalerApp:
                 self.output_format.set('MP4 H.265 10비트')
 
     def _on_output_format_change(self, *_args) -> None:
+        self._sync_bitrate_controls()
         self._refresh_output_hint()
         if self.output_path.get():
             self.output_path.set(str(Path(self.output_path.get()).with_suffix(self._output_suffix())))
@@ -531,8 +537,23 @@ class VideoUpscalerApp:
         return '.mov' if CLEAN_CODECS[self.clean_codec.get()] == 'prores422' else '.mp4'
 
     def _on_clean_format_change(self, *_args) -> None:
+        self._sync_bitrate_controls()
         if self.clean_output_path.get():
             self.clean_output_path.set(str(Path(self.clean_output_path.get()).with_suffix(self._clean_suffix())))
+
+    def _sync_bitrate_controls(self) -> None:
+        for codec, checked, minimum, checkbox, entry in (
+            (OUTPUT_FORMATS[self.output_format.get()][0], self.upscale_preserve_bitrate,
+             self.upscale_minimum_mbps, self.upscale_bitrate_check, self.upscale_bitrate_entry),
+            (CLEAN_CODECS[self.clean_codec.get()], self.clean_preserve_bitrate,
+             self.clean_minimum_mbps, self.clean_bitrate_check, self.clean_bitrate_entry),
+        ):
+            locked = codec == 'prores422'
+            if locked:
+                checked.set(False)
+                minimum.set('0')
+            checkbox.config(state='disabled' if locked else 'normal')
+            entry.config(state='disabled' if locked else 'normal')
 
     def _on_clean_strength_change(self, *_args) -> None:
         if CLEAN_STRENGTHS[self.clean_strength.get()] == 'none':
@@ -572,8 +593,8 @@ class VideoUpscalerApp:
             keep_cache=self.keep_cache.get(),
             detail_preserve=DETAIL_PRESERVE[self.detail_preserve.get()],
             precision_device=PRECISION_DEVICES[self.precision_device.get()],
-            preserve_bitrate=self.upscale_preserve_bitrate.get(),
-            minimum_mbps=float(self.upscale_minimum_mbps.get().strip() or '0'),
+            preserve_bitrate=False if codec == 'prores422' else self.upscale_preserve_bitrate.get(),
+            minimum_mbps=0.0 if codec == 'prores422' else float(self.upscale_minimum_mbps.get().strip() or '0'),
         )
 
     def _choose_clean_input(self) -> None:
@@ -610,12 +631,13 @@ class VideoUpscalerApp:
             self.clean_output_path.set(path)
 
     def _clean_settings(self) -> VideoDenoiseSettings:
+        codec = CLEAN_CODECS[self.clean_codec.get()]
         return VideoDenoiseSettings(
             input_path=self.clean_input_path.get().strip(),
             output_path=self.clean_output_path.get().strip(),
             strength=CLEAN_STRENGTHS[self.clean_strength.get()],
             deband=self.clean_deband.get(),
-            codec=CLEAN_CODECS[self.clean_codec.get()],
+            codec=codec,
             quality=QUALITY_MODES[self.clean_quality.get()],
             hardware_encode=self.clean_hardware_encode.get(),
             original_keep=ORIGINAL_KEEP[self.clean_original.get()],
@@ -623,8 +645,8 @@ class VideoUpscalerApp:
             glow_only=self.clean_glow_only.get(),
             combined_clean=self.clean_combined.get(),
             filter_device=CLEAN_FILTER_DEVICES[self.clean_filter_device.get()],
-            preserve_bitrate=self.clean_preserve_bitrate.get(),
-            minimum_mbps=float(self.clean_minimum_mbps.get().strip() or '0'),
+            preserve_bitrate=False if codec == 'prores422' else self.clean_preserve_bitrate.get(),
+            minimum_mbps=0.0 if codec == 'prores422' else float(self.clean_minimum_mbps.get().strip() or '0'),
             glow_color=GLOW_COLORS[self.clean_glow_color.get()],
         )
 
