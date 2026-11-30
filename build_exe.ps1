@@ -28,6 +28,8 @@ if (-not $Python) {
 
 Write-Output "[INFO] Python: $Python"
 & $Python -m pip install --disable-pip-version-check --upgrade "pyinstaller>=6.0,<7.0"
+& $Python -m pip install --disable-pip-version-check "Pillow>=10,<13"
+if ($LASTEXITCODE -ne 0) { throw "Comparison viewer dependency installation failed." }
 
 Push-Location $ProjectRoot
 try {
@@ -37,6 +39,7 @@ try {
         --onefile `
         --windowed `
         --name "VideoUpscaler" `
+        --copy-metadata "Pillow" `
         --add-data "setup_video_ai_engines.ps1;." `
         --add-data "setup_precision.ps1;." `
         --add-data "precision_upscale.py;." `
@@ -52,6 +55,10 @@ try {
     if (-not (Test-Path -LiteralPath $Exe)) {
         throw "EXE was not generated: $Exe"
     }
+    $PillowLicense = Join-Path $ProjectRoot "dist\licenses\Pillow-LICENSE.txt"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $PillowLicense) | Out-Null
+    & $Python -c "import sys, shutil; from importlib.metadata import distribution; d=distribution('Pillow'); p=next(p for p in d.files if str(p).endswith('LICENSE')); shutil.copyfile(d.locate_file(p),sys.argv[1])" $PillowLicense
+    if ($LASTEXITCODE -ne 0) { throw "Pillow license copy failed." }
 
     $SizeMB = [math]::Round((Get-Item -LiteralPath $Exe).Length / 1MB, 1)
     Write-Output "[DONE] $Exe ($SizeMB MB)"

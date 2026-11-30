@@ -1,0 +1,2 @@
+# Optional for Python source execution; bundled in the portable EXE.
+Pillow>=10,<13

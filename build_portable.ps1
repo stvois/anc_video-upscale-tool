@@ -56,6 +56,11 @@ New-Item -ItemType Directory -Force -Path $PortableRoot | Out-Null
 
 Copy-Item -LiteralPath $ExeSource -Destination (Join-Path $PortableRoot "VideoUpscaler.exe")
 Copy-Item -LiteralPath (Join-Path $ProjectRoot "PORTABLE_README.txt") -Destination $PortableRoot
+$PillowNotice = Join-Path $DistRoot "licenses\Pillow-LICENSE.txt"
+if (-not (Test-Path -LiteralPath $PillowNotice)) { throw "Pillow license missing. Rebuild EXE first." }
+$PillowNotices = Join-Path $PortableRoot "third_party\pillow"
+New-Item -ItemType Directory -Force -Path $PillowNotices | Out-Null
+Copy-Item -LiteralPath $PillowNotice -Destination $PillowNotices
 
 Write-Output "[INFO] Copying selected Real-ESRGAN models."
 $RealDest = Join-Path $PortableRoot "tools\realesrgan"
@@ -87,7 +92,9 @@ try {
     Write-Output "[INFO] Downloading the latest FFmpeg Windows GPL shared build."
     $Headers = @{ "User-Agent" = "VideoUpscaler-Portable-Builder" }
     $Release = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
-    $Asset = $Release.assets | Where-Object { $_.name -eq "ffmpeg-master-latest-win64-gpl-shared.zip" } | Select-Object -First 1
+    $Asset = $Release.assets | Where-Object {
+        $_.name -match '^ffmpeg-(master-latest|N-.+)-win64-gpl-shared\.zip$'
+    } | Sort-Object { $_.name -ne 'ffmpeg-master-latest-win64-gpl-shared.zip' } | Select-Object -First 1
     if (-not $Asset) { throw "FFmpeg GPL shared Windows asset was not found." }
     $Archive = Join-Path $TempRoot $Asset.name
     Invoke-WebRequest -Headers $Headers -Uri $Asset.browser_download_url -OutFile $Archive -UseBasicParsing

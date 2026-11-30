@@ -1,6 +1,6 @@
 # AI 영상·이미지 업스케일러
 
-Windows용 로컬 영상·이미지 업스케일링 프로그램입니다. Python 패키지를 추가로 설치하지 않고 FFmpeg와 독립 실행형 AI 엔진을 사용합니다.
+Windows용 로컬 영상·이미지 업스케일링 프로그램입니다. 기본 처리는 FFmpeg와 독립 실행형 AI 엔진을 사용합니다. 원본·결과 비교 기능은 Pillow가 필요하며 포터블 EXE에는 포함되어 있습니다. Python 소스 실행판은 `py -3 -m pip install -r requirements-comparison.txt`로 설치합니다.
 
 ## 빠른 시작
 

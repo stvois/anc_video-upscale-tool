@@ -154,6 +154,10 @@ class VideoUpscalerApp:
         self.prep_saturation = StringVar(value='원본 채도 100%')
         self.prep_format = StringVar(value='PNG 8비트 (생성 입력용)')
         self.prep_overwrite = BooleanVar(value=False)
+        self.compare_original = StringVar()
+        self.compare_result = StringVar()
+        self.compare_job = StringVar(value='영상 업스케일')
+        self.comparison_windows = []
 
         self.clean_input_path = StringVar()
         self.clean_output_path = StringVar()
@@ -217,12 +221,15 @@ class VideoUpscalerApp:
         self.notebook.add(self.denoise_image_tab, text="이미지 노이즈 제거")
         self.prep_tab = Frame(self.notebook, padx=10, pady=10)
         self.notebook.add(self.prep_tab, text='생성용 이미지 보정')
+        self.compare_tab = Frame(self.notebook, padx=10, pady=10)
+        self.notebook.add(self.compare_tab, text='원본·결과 비교')
 
         self._build_video_tab()
         self._build_image_tab()
         self._build_clean_tab()
         self._build_denoise_image_tab()
         self._build_preparation_tab()
+        self._build_comparison_tab()
 
         progress_box = LabelFrame(outer, text="진행 상태", padx=10, pady=8)
         progress_box.pack(fill=X, pady=(10, 0))
@@ -419,6 +426,61 @@ class VideoUpscalerApp:
             'Seedance 생성 노이즈 방지를 보장하지 않습니다. 장면이 밝아지므로 약/보통부터 A/B 생성 비교하세요.\n'
             '폴더 미리보기는 첫 이미지만, PNG 8비트 기준입니다. JPG/WebP 저장 품질은 최고 품질입니다.'
         ), justify=LEFT, anchor='w', fg='#666666').pack(fill=X, pady=7)
+
+    def _build_comparison_tab(self) -> None:
+        files = LabelFrame(self.compare_tab, text='비교할 파일 (A 원본 / B 변환 결과)', padx=10, pady=8)
+        files.pack(fill=X)
+        self._file_row(files, 'A 원본', self.compare_original, lambda: self._choose_comparison_file(False))
+        self._file_row(files, 'B 결과', self.compare_result, lambda: self._choose_comparison_file(True))
+        row = Frame(files); row.pack(fill=X, pady=5)
+        self._option(row, '작업 경로', self.compare_job,
+            ['영상 업스케일','이미지 업스케일','영상 노이즈 제거','이미지 노이즈 제거','생성용 이미지 보정'], menu_width=24)
+        Button(row, text='작업 입력/출력 가져오기', command=self._use_comparison_job).pack(side=LEFT,padx=5)
+        Button(files, text='비교 창 열기', command=self._open_comparison, width=20, height=2).pack(anchor='w',pady=6)
+        Label(self.compare_tab, text=(
+            '좌우·상하 나란히 / 세로·가로 슬라이더 / 겹치기 / 차이 강조 ×4 / 번갈아 보기 / 원본·결과 단독\n'
+            '영상: 같은 시각으로 무음 재생, 타임라인 이동, 원본 기준 1프레임 이동, 결과 시차 조절\n'
+            '화면 맞춤 / 결과 100% 보기와 드래그 이동 / 현재 비교 이미지 PNG 저장 / F11 전체 화면\n\n'
+            '작업 완료 시 비교 파일 경로가 자동으로 채워집니다. 폴더 작업은 첫 생성 결과를 사용합니다.\n'
+            '파일은 수정하지 않습니다. 비교 화면에서만 원본을 결과 크기에 맞춥니다. 투명도는 흰 배경으로 표시합니다.\n'
+            '8비트 RGB 미리보기이며 HDR 색 정확도·10비트 밴딩 판정용이 아닙니다. 재생은 최대 15fps로 성능에 따라 느려집니다.'
+        ), justify=LEFT, anchor='w', fg='#666666').pack(fill=X,pady=12)
+
+    def _choose_comparison_file(self, result: bool) -> None:
+        path = filedialog.askopenfilename(title='비교 결과 B 선택' if result else '비교 원본 A 선택',
+            filetypes=[('영상 / 이미지','*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.ts *.mts *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff'),('모든 파일','*.*')])
+        if path:
+            (self.compare_result if result else self.compare_original).set(path)
+
+    def _set_comparison_pair(self, original: str, result: str) -> None:
+        self.compare_original.set(original)
+        self.compare_result.set(result)
+
+    def _use_comparison_job(self) -> None:
+        pairs = {
+            '영상 업스케일': (self.input_path.get(),self.output_path.get()),
+            '이미지 업스케일': (self.image_input_path.get(),self.image_output_path.get()),
+            '영상 노이즈 제거': (self.clean_input_path.get(),self.clean_output_path.get()),
+            '이미지 노이즈 제거': (self.denoise_image_input.get(),self.denoise_image_output.get()),
+            '생성용 이미지 보정': (self.prep_input.get(),self.prep_output.get()),
+        }
+        original,result = pairs[self.compare_job.get()]
+        if not original or not result or not Path(original).is_file() or not Path(result).is_file():
+            messagebox.showinfo('비교 파일 선택', '원본과 결과 파일이 필요합니다. 폴더 작업은 완료 후 자동 입력되거나 파일을 직접 선택하세요.')
+            return
+        self._set_comparison_pair(original,result)
+
+    def _open_comparison(self) -> None:
+        original,result = self.compare_original.get().strip(),self.compare_result.get().strip()
+        if not original or not result or not Path(original).is_file() or not Path(result).is_file():
+            messagebox.showerror('비교 파일 없음','A 원본과 B 결과 파일을 선택하세요.')
+            return
+        try:
+            from comparison_viewer import ComparisonWindow
+            self.comparison_windows = [w for w in self.comparison_windows if not w.closed]
+            self.comparison_windows.append(ComparisonWindow(self.root,original,result))
+        except (PipelineError,OSError) as exc:
+            messagebox.showerror('비교 창 오류',str(exc))
 
     def _default_preparation_output(self) -> None:
         raw = self.prep_input.get().strip()
@@ -875,7 +937,9 @@ class VideoUpscalerApp:
         )
 
     def _start(self) -> None:
-        if self.notebook.select() == str(self.prep_tab):
+        if self.notebook.select() == str(self.compare_tab):
+            self._open_comparison()
+        elif self.notebook.select() == str(self.prep_tab):
             self._start_image(prep_only=True)
         elif self.notebook.select() == str(self.denoise_image_tab):
             self._start_image(denoise_only=True)
@@ -917,6 +981,7 @@ class VideoUpscalerApp:
             try:
                 self.pipeline = VideoUpscalePipeline(settings, emit_log, emit_progress, self.cancel_event)
                 result = self.pipeline.run()
+                self.events.put(('comparison_pair', (settings.input_path,str(result))))
                 self.events.put(("complete", str(result)))
             except PipelineCancelled as exc:
                 self.events.put(("cancelled", str(exc)))
@@ -969,6 +1034,9 @@ class VideoUpscalerApp:
                 pipeline_type = ImagePreparationPipeline if prep_only else ImageDenoisePipeline if denoise_only else ImageUpscalePipeline
                 self.pipeline = pipeline_type(settings, emit_log, emit_progress, self.cancel_event)
                 results = self.pipeline.run()
+                inputs = self.pipeline._collect_inputs() if results else []
+                targets = self.pipeline._targets(inputs) if inputs else []
+                original = next((str(p) for p,t in zip(inputs,targets) if t.resolve()==results[0].resolve()), '') if results else ''
                 self.events.put(
                     (
                         "image_complete",
@@ -976,6 +1044,7 @@ class VideoUpscalerApp:
                             "results": [str(path) for path in results],
                             "output": settings.output_path,
                             "batch": Path(settings.input_path).is_dir(),
+                            "original": original,
                         },
                     )
                 )
@@ -1023,6 +1092,7 @@ class VideoUpscalerApp:
             try:
                 self.pipeline = VideoDenoisePipeline(settings, emit_log, emit_progress, self.cancel_event)
                 result = self.pipeline.run()
+                self.events.put(('comparison_pair', (settings.input_path,str(result))))
                 self.events.put(("clean_complete", str(result)))
             except PipelineCancelled as exc:
                 self.events.put(("cancelled", str(exc)))
@@ -1194,7 +1264,9 @@ class VideoUpscalerApp:
                 event, payload = self.events.get_nowait()
             except queue.Empty:
                 break
-            if event == "log":
+            if event == 'comparison_pair':
+                self._set_comparison_pair(*payload)
+            elif event == "log":
                 self._append_log(str(payload))
             elif event == "progress":
                 value, message = payload  # type: ignore[misc]
@@ -1238,6 +1310,8 @@ class VideoUpscalerApp:
             elif event == "image_complete":
                 result_data = payload
                 results = result_data["results"]
+                if results and result_data.get('original'):
+                    self._set_comparison_pair(result_data['original'],results[0])
                 self.progress_value.set(100)
                 self.status_text.set("완료")
                 if results:
@@ -1292,6 +1366,9 @@ class VideoUpscalerApp:
             if not messagebox.askyesno("작업 중", "현재 작업을 중지하고 종료할까요? 스트리밍 모드는 이어하기 캐시가 없습니다."):
                 return
             self._stop()
+        for viewer in self.comparison_windows:
+            if not viewer.closed:
+                viewer.close()
         self.root.destroy()
 
 
