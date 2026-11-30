@@ -260,6 +260,8 @@ class VideoUpscalerApp:
         Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate).pack(side=LEFT)
         Label(bitrate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
         Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7).pack(side=LEFT)
+        Label(options, text="ProRes 422 MOV는 비트레이트 유지 체크 해제 권장 / 최소 Mbps 0 — 프로파일이 비트레이트를 결정합니다.",
+              fg="#2f5d80", anchor="w").pack(fill=X)
         Label(options, text="고속/스트리밍: NVIDIA FP16 · 출력 10비트 · 노이즈/RIFE 끔 · 스트리밍은 PNG/이어하기 캐시 없음", fg="#666666", anchor="w").pack(fill=X)
         detail_row = Frame(options)
         detail_row.pack(fill=X, pady=3)
@@ -385,13 +387,14 @@ class VideoUpscalerApp:
         self._option(row, "제거 강도", self.clean_strength, list(CLEAN_STRENGTHS), menu_width=24)
         self._option(row, "출력 코덱", self.clean_codec, list(CLEAN_CODECS), menu_width=22)
         self._option(row, "압축 품질", self.clean_quality, list(QUALITY_MODES))
-        Label(options, text="ProRes 422: CPU 인코딩 · 비트레이트 자동(최소 검사는 유지) · 압축 품질 메뉴 미적용", fg="#666666", anchor="w").pack(fill=X)
+        Label(options, text="ProRes 422: CPU 인코딩 · 비트레이트 자동(유지 체크 시 최소 검사만) · 압축 품질 메뉴 미적용", fg="#666666", anchor="w").pack(fill=X)
         rate_row = Frame(options)
         rate_row.pack(fill=X, pady=4)
-        Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate, state="disabled").pack(side=LEFT)
+        Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate).pack(side=LEFT)
         Label(rate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
-        Entry(rate_row, textvariable=self.clean_minimum_mbps, width=7, state="disabled").pack(side=LEFT)
-        Label(options, text="비트레이트 유지/최소값은 사용 안 함으로 잠금 · H.264/H.265는 압축 품질, ProRes는 프로파일 기준", fg="#666666", anchor="w").pack(fill=X)
+        Entry(rate_row, textvariable=self.clean_minimum_mbps, width=7).pack(side=LEFT)
+        Label(options, text="ProRes 422 MOV는 비트레이트 유지 체크 해제 권장 / 최소 Mbps 0 — 프로파일이 비트레이트를 결정합니다.",
+              fg="#2f5d80", anchor="w").pack(fill=X)
         extra = Frame(options)
         extra.pack(fill=X, pady=5)
         self._option(extra, "원본 유지", self.clean_original, list(ORIGINAL_KEEP), menu_width=24)
@@ -620,8 +623,8 @@ class VideoUpscalerApp:
             glow_only=self.clean_glow_only.get(),
             combined_clean=self.clean_combined.get(),
             filter_device=CLEAN_FILTER_DEVICES[self.clean_filter_device.get()],
-            preserve_bitrate=False,
-            minimum_mbps=0.0,
+            preserve_bitrate=self.clean_preserve_bitrate.get(),
+            minimum_mbps=float(self.clean_minimum_mbps.get().strip() or '0'),
             glow_color=GLOW_COLORS[self.clean_glow_color.get()],
         )
 
