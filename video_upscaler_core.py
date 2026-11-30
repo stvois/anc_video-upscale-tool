@@ -106,6 +106,9 @@ class ImageUpscaleSettings:
     tile_size: int = 0
     detail_preserve: int = 0
     denoise_device: str = "cpu"
+    prep_strength: str = "balanced"
+    prep_saturation: float = 1.0
+    prep_png16: bool = False
 
 
 @dataclass(frozen=True)
@@ -1593,7 +1596,7 @@ class ImageUpscalePipeline:
         inputs = self._collect_inputs()
         if not inputs:
             raise PipelineError("처리할 이미지 파일을 찾지 못했습니다.")
-        if self.settings.scale not in ({1} if self.settings.backend == "denoise" else {2, 4}):
+        if self.settings.scale not in ({1} if self.settings.backend in {"denoise", "prep"} else {2, 4}):
             raise PipelineError("확대 배율은 2배 또는 4배여야 합니다.")
         if self.settings.content_mode not in {"real", "anime"}:
             raise PipelineError("지원하지 않는 이미지 종류입니다.")
@@ -1892,6 +1895,106 @@ class ImageDenoisePipeline(ImageUpscalePipeline):
 
     def _upscale(self, normalized: Path, stage: Path) -> Path:
         return normalized
+
+
+class ImagePreparationPipeline(ImageUpscalePipeline):
+    """Deterministic SDR/sRGB shadow lift for generation reference preparation.
+
+    This is a controllable tone treatment, not a Seedance-specific noise cure.
+    All images in one job use the same LUT to avoid per-frame exposure drift.
+    """
+    AMOUNTS = {'light': .045, 'balanced': .08, 'strong': .14}
+
+    def validate(self) -> list[Path]:
+        if self.settings.backend != 'prep' or self.settings.scale != 1:
+            raise PipelineError('생성용 이미지 보정은 원본 해상도로 실행해야 합니다.')
+        if self.settings.prep_strength not in self.AMOUNTS:
+            raise PipelineError('지원하지 않는 생성용 보정 강도입니다.')
+        if not .8 <= self.settings.prep_saturation <= 1.1:
+            raise PipelineError('생성용 채도는 80~110% 범위여야 합니다.')
+        return super().validate()
+
+    def _collect_inputs(self) -> list[Path]:
+        source = Path(self.settings.input_path)
+        if source.is_file():
+            return [source]
+        if source.is_dir():
+            return sorted(p for p in source.iterdir() if p.is_file() and
+                          p.suffix.lower() in IMAGE_EXTENSIONS and '_seedprep_' not in p.stem.lower())
+        return []
+
+    def _targets(self, inputs: list[Path]) -> list[Path]:
+        if Path(self.settings.input_path).is_file():
+            return [Path(self.settings.output_path)]
+        return [Path(self.settings.output_path) /
+                f'{p.stem}_{p.suffix[1:].lower()}_seedprep_{self.settings.prep_strength}.{self.settings.output_format}'
+                for p in inputs]
+
+    @staticmethod
+    def correct_rgb(r: float, g: float, b: float, amount: float, saturation: float) -> tuple[float, float, float]:
+        # RGB signal-domain treatment (not exposure in linear light). A common
+        # offset lifts dark regions without independently bending RGB channels.
+        luma = .2126*r + .7152*g + .0722*b
+        color = [max(0., min(1., luma + (c-luma)*saturation)) for c in (r,g,b)]
+        lift = min(amount * (1-luma)**3, 1-max(color))
+        return tuple(c+lift for c in color)
+
+    def _lut(self) -> Path:
+        path = self.work_root/'prep.cube'
+        if path.exists():
+            return path
+        size = 33
+        lines = ['TITLE "Generation reference shadow preparation"', f'LUT_3D_SIZE {size}',
+                 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1']
+        amount = self.AMOUNTS[self.settings.prep_strength]
+        for b in range(size):
+            for g in range(size):
+                for r in range(size):
+                    value = self.correct_rgb(r/(size-1),g/(size-1),b/(size-1),amount,self.settings.prep_saturation)
+                    lines.append(' '.join(f'{v:.8f}' for v in value))
+        path.write_text('\n'.join(lines), encoding='ascii')
+        return path
+
+    def _normalize(self, source: Path, target: Path, info: ImageInfo) -> None:
+        metadata = subprocess.check_output([
+            self.ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+            'stream=color_transfer,color_primaries', '-of', 'json', str(source),
+        ], creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0).decode()
+        if any(v in metadata for v in ('smpte2084', 'arib-std-b67', 'bt2020')):
+            raise PipelineError('생성용 보정은 SDR/sRGB 이미지용입니다. HDR/광색역은 먼저 sRGB로 변환하세요.')
+        self._lut()
+        command = [self.ffmpeg, '-hide_banner', '-y', '-i', str(source.resolve())]
+        if info.has_alpha:
+            graph = ('[0:v]format=rgba64le,split[c][a];[c]format=rgb48le,'
+                     'lut3d=file=prep.cube:interp=tetrahedral,format=gbrp16le[rgb];'
+                     '[a]alphaextract,format=gray16le[alpha];'
+                     '[rgb][alpha]mergeplanes=0x00010210:format=gbrap16le,format=rgba64le[out]')
+            command += ['-filter_complex', graph, '-map', '[out]']
+        else:
+            command += ['-vf', 'format=rgb48le,lut3d=file=prep.cube:interp=tetrahedral']
+        command += ['-frames:v','1','-c:v','png','-color_trc','iec61966-2-1',
+                    '-color_primaries','bt709',str(target.resolve())]
+        self.log(f'생성용 보정: {self.settings.prep_strength} / 채도 {self.settings.prep_saturation*100:.0f}% / 원본 크기 유지')
+        self._run_process(command, cwd=self.work_root)
+
+    def _upscale(self, normalized: Path, stage: Path) -> Path:
+        return normalized
+
+    def _write_output(self, source: Path, target: Path, info: ImageInfo) -> None:
+        if self.settings.output_format == 'png' and not self.settings.prep_png16:
+            self._run_process([self.ffmpeg,'-hide_banner','-y','-i',str(source),'-vf',
+                'format=rgba' if info.has_alpha else 'format=rgb24','-frames:v','1','-c:v','png',
+                '-color_trc','iec61966-2-1','-color_primaries','bt709',str(target)])
+        else:
+            super()._write_output(source,target,info)
+
+    def make_preview(self, original: Path, corrected: Path, target: Path) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        graph = ("[0:v]scale=640:640:force_original_aspect_ratio=decrease,setsar=1,format=rgb24[a];"
+                 "[1:v]scale=640:640:force_original_aspect_ratio=decrease,setsar=1,format=rgb24[b];"
+                 "[a][b]hstack=2[out]")
+        self._run_process([self.ffmpeg,'-hide_banner','-y','-i',str(original),'-i',str(corrected),
+                           '-filter_complex',graph,'-map','[out]','-frames:v','1',str(target)])
 
 
 def engine_status() -> dict[str, str]:
