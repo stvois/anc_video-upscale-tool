@@ -983,8 +983,8 @@ class VideoDenoisePipeline:
         if self.settings.filter_device == "cuda":
             if not 0 <= self.settings.original_keep <= 100:
                 raise PipelineError("원본 유지 비율은 0~100이어야 합니다.")
-            if not self.settings.combined_clean:
-                raise PipelineError("NVIDIA 필터 처리는 '통합 완화'를 선택해 주세요. 단독 모드는 CPU를 사용하세요.")
+            if not any((self.settings.shadow_only, self.settings.glow_only, self.settings.combined_clean)):
+                raise PipelineError("NVIDIA 필터를 사용하려면 암부·발광부·통합 완화 중 하나를 선택하세요.")
             if not (USER_DATA_DIR / "precision/Scripts/python.exe").is_file():
                 raise PipelineError("상단의 고정밀 엔진 설치로 CUDA 엔진을 설치하세요.")
         if sum((self.settings.shadow_only, self.settings.glow_only, self.settings.combined_clean)) > 1:
@@ -1248,8 +1248,8 @@ class VideoDenoisePipeline:
                         self.progress(min(0.99, ratio), "노이즈 제거 및 인코딩")
                 elif line.startswith("frame_gpu=") and self.info is not None:
                     frame = int(line.split("=", 1)[1])
-                    self.progress(min(.99, frame / max(1, self.info.frame_count)), "NVIDIA 통합 필터 처리")
-                elif line.startswith(("CUDA combined", "CUDA filter")):
+                    self.progress(min(.99, frame / max(1, self.info.frame_count)), "NVIDIA 필터 처리")
+                elif line.startswith(("CUDA cleanup", "CUDA filter")):
                     self.log(line)
             if self.cancel_event.is_set():
                 self.cancel()
@@ -1277,7 +1277,8 @@ class VideoDenoisePipeline:
         )
         self.log("해상도와 FPS를 유지하며 노이즈만 제거합니다.")
         if self.settings.filter_device == "cuda":
-            self.log("통합 필터: NVIDIA CUDA / 최종 인코딩 장치는 별도 설정입니다.")
+            mode_name = "암부" if self.settings.shadow_only else "발광부" if self.settings.glow_only else "통합"
+            self.log(f"{mode_name} 필터: NVIDIA CUDA / 최종 인코딩 장치는 별도 설정입니다.")
             try:
                 self._run_gpu(partial)
                 if not partial.is_file() or partial.stat().st_size == 0:
@@ -1351,7 +1352,7 @@ class VideoDenoisePipeline:
         average = _rate_to_float(metadata.get('avg_frame_rate'))
         rate = _rate_to_float(metadata.get('r_frame_rate'))
         if abs(average-rate) > .01:
-            raise PipelineError("NVIDIA 통합 모드는 고정 FPS 영상용입니다. 가변 FPS는 CPU 필터를 사용하세요.")
+            raise PipelineError("NVIDIA 필터는 고정 FPS 영상용입니다. 가변 FPS는 CPU 필터를 사용하세요.")
         width, height, fps = self.info.width, self.info.height, self.info.fps
         decode = [self.ffmpeg, '-v', 'error', '-i', self.settings.input_path,
                   '-map', '0:v:0', '-fps_mode', 'passthrough', '-pix_fmt', 'rgb48le',
@@ -1373,6 +1374,7 @@ class VideoDenoisePipeline:
                    '-color_trc', metadata.get('color_transfer', 'bt709'),
                    '-color_range', 'tv', '-movflags', '+faststart', str(output)]
         job = {'width': width, 'height': height, 'strength': self.settings.strength,
+               'mode': 'shadow' if self.settings.shadow_only else 'glow' if self.settings.glow_only else 'combined',
                'keep': self.settings.original_keep, 'banding': self.settings.deband,
                'glow_color': self.settings.glow_color,
                'decode': decode, 'encode': encode}

@@ -6,6 +6,21 @@ from gpu_clean import clean, glow_color_mask
 
 @unittest.skipUnless(torch.cuda.is_available(), 'NVIDIA CUDA required')
 class GPUCleanupTests(unittest.TestCase):
+    def test_standalone_modes_do_not_apply_the_other_effect(self):
+        torch.manual_seed(11)
+        image = torch.rand((1,3,128,128), device='cuda') * .005 + .1
+        image[:,0,:,64:] += .1
+        image[:,1,:,64:] += .5
+        image[:,2,:,64:] += .7
+        shadow = clean(image, 'balanced', 0, mode='shadow')
+        glow = clean(image, 'balanced', 0, mode='glow')
+        self.assertTrue(torch.equal(shadow[:,:,:,88:112], image[:,:,:,88:112]))
+        self.assertTrue(torch.equal(glow[:,:,:,16:40], image[:,:,:,16:40]))
+        self.assertGreater((shadow[:,:,:,16:40]-image[:,:,:,16:40]).abs().max().item(), 0)
+        self.assertGreater((glow[:,:,:,88:112]-image[:,:,:,88:112]).abs().max().item(), 0)
+        for mode in ('shadow', 'glow', 'combined'):
+            self.assertTrue(torch.equal(clean(image, 'balanced', 100, mode=mode), image))
+
     def test_color_gates_match_requested_colors(self):
         samples = {'blue': (.1,.7,.9), 'red': (.9,.3,.1), 'yellow': (.9,.8,.1),
                    'magenta': (.8,.1,.9), 'all': (.8,.8,.8)}

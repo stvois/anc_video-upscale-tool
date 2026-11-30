@@ -41,7 +41,9 @@ def glow_color_mask(image, color):
     raise ValueError('Unsupported glow color: ' + color)
 
 
-def clean(image, strength, keep, banding=False, glow_color='blue'):
+def clean(image, strength, keep, banding=False, glow_color='blue', mode='combined'):
+    if mode not in {'shadow', 'glow', 'combined'}:
+        raise ValueError('Unsupported cleanup mode: ' + mode)
     radius, epsilon = {'light': (6, 0.00015), 'balanced': (12, 0.0004),
                        'strong': (20, 0.001)}[strength]
     y = image[:, 0:1] * .2126 + image[:, 1:2] * .7152 + image[:, 2:3] * .0722
@@ -52,15 +54,16 @@ def clean(image, strength, keep, banding=False, glow_color='blue'):
     dy = F.pad((y[:, :, 1:, :] - y[:, :, :-1, :]).abs(), (0, 0, 0, 1))
     edge = (1 - F.max_pool2d(dx + dy, 9, stride=1, padding=4) / .06).clamp(0, 1)
     glow = box(glow, 2) * edge
-    shadow_weight, glow_weight = shadow * .7, glow * .95
+    shadow_weight = shadow * (1 if mode == 'shadow' else .7) if mode != 'glow' else torch.zeros_like(shadow)
+    glow_weight = glow * .95 if mode != 'shadow' else torch.zeros_like(glow)
     mask = torch.maximum(shadow_weight, glow_weight) * (1 - keep / 100)
-    shadow_clean = guided(image, radius, epsilon)
+    shadow_clean = guided(image, radius, epsilon) if mode != 'glow' else image
     # Low-frequency glow stripes survived the former small guided filter.
     # A larger, more permissive pass smooths these gradients while the dilated
     # edge mask keeps necklace/hand outlines out of the strong pass.
     glow_radius, glow_epsilon = {'light': (14, .002), 'balanced': (26, .004),
                                 'strong': (40, .008)}[strength]
-    glow_clean = guided(image, glow_radius, glow_epsilon)
+    glow_clean = guided(image, glow_radius, glow_epsilon) if mode != 'shadow' else image
     total = (shadow_weight + glow_weight).clamp_min(1e-6)
     filtered = (shadow_clean * shadow_weight + glow_clean * glow_weight) / total
     if banding:
@@ -75,7 +78,7 @@ def main():
         raise RuntimeError('CUDA unavailable. Run precision engine setup and check NVIDIA driver.')
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    print('CUDA combined cleanup: ' + torch.cuda.get_device_name(0), flush=True)
+    print(f"CUDA cleanup mode={job.get('mode', 'combined')}: " + torch.cuda.get_device_name(0), flush=True)
     width, height = job['width'], job['height']
     count = width * height * 3 * 2
     decoder = encoder = None
@@ -102,7 +105,8 @@ def main():
                     array = np.frombuffer(data, dtype='<u2').reshape(height, width, 3)
                     image = torch.from_numpy(array.astype(np.float32).transpose(2, 0, 1).copy())
                     image = image.unsqueeze(0).to('cuda') / 65535
-                    result = clean(image, job['strength'], job['keep'], job['banding'], job.get('glow_color', 'blue'))
+                    result = clean(image, job['strength'], job['keep'], job['banding'],
+                                   job.get('glow_color', 'blue'), job.get('mode', 'combined'))
                     array = (result[0].permute(1, 2, 0) * 65535).round().cpu().numpy().astype('<u2')
                     encoder.stdin.write(array.tobytes())
                     frame += 1

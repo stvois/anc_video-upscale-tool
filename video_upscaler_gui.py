@@ -362,8 +362,8 @@ class VideoUpscalerApp:
         extra = Frame(options)
         extra.pack(fill=X, pady=5)
         self._option(extra, "원본 유지", self.clean_original, list(ORIGINAL_KEEP), menu_width=24)
-        self._option(extra, "통합 필터", self.clean_filter_device, list(CLEAN_FILTER_DEVICES), menu_width=24)
-        Label(options, text="NVIDIA 필터는 통합 모드 전용 · 고정밀 CUDA 엔진 필요 · CPU와 결과 차이 있음", fg="#666666", anchor="w").pack(fill=X)
+        self._option(extra, "필터 처리 장치", self.clean_filter_device, list(CLEAN_FILTER_DEVICES), menu_width=24)
+        Label(options, text="NVIDIA 필터: 암부·발광부·통합 지원 · 고정밀 CUDA 엔진 필요 · CPU와 결과 차이 있음", fg="#666666", anchor="w").pack(fill=X)
         checks = Frame(options)
         checks.pack(fill=X, pady=(7, 2))
         Checkbutton(options, text="암부 얼룩 완화 (SDR 전용 / 어두운 영역만 처리 / 밝은 영역 보호)",
@@ -403,8 +403,6 @@ class VideoUpscalerApp:
         modes = {"shadow": self.clean_shadow_only, "glow": self.clean_glow_only,
                  "combined": self.clean_combined}
         if modes[name].get():
-            if name != "combined":
-                self.clean_filter_device.set("CPU (기존 방식)")
             for key, variable in modes.items():
                 if key != name:
                     variable.set(False)
