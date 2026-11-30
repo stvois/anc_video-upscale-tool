@@ -6,6 +6,8 @@ import queue
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from tkinter import (
     BOTH,
@@ -95,7 +97,7 @@ class VideoUpscalerApp:
         self.content_mode = StringVar(value="애니메이션 / 일러스트")
         self.denoise = StringVar(value="사용 안 함")
         self.backend = StringVar(value="AI (Real-ESRGAN)")
-        self.output_format = StringVar(value="MP4 H.265 (용량 절약)")
+        self.output_format = StringVar(value="MOV Apple ProRes 422 (편집용)")
         self.quality = StringVar(value="고화질 / 큰 용량")
         self.upscale_preserve_bitrate = BooleanVar(value=True)
         self.upscale_minimum_mbps = StringVar(value="0")
@@ -106,6 +108,10 @@ class VideoUpscalerApp:
         self.precision_device = StringVar(value="자동 (NVIDIA 우선)")
         self.status_text = StringVar(value="준비")
         self.progress_value = DoubleVar(value=0.0)
+        self.time_text = StringVar(value="작업을 시작하면 경과 시간과 완료 시간을 표시합니다.")
+        self._clock_started: float | None = None
+        self._clock_progress = 0.0
+        self._clock_last_tick = -1
         self.engine_text = StringVar()
         self.video_info_text = StringVar(value="영상을 선택하면 해상도와 예상 출력 정보를 표시합니다.")
 
@@ -155,6 +161,8 @@ class VideoUpscalerApp:
         self.install_process: subprocess.Popen[str] | None = None
 
         self._build_ui()
+        self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self.root.after_idle(self._fit_layout))
+        self.root.after_idle(self._fit_layout)
         self.scale.trace_add("write", self._refresh_output_hint)
         self.output_format.trace_add("write", self._on_output_format_change)
         self.backend.trace_add("write", self._on_backend_change)
@@ -197,6 +205,7 @@ class VideoUpscalerApp:
         progress_box.pack(fill=X, pady=(10, 0))
         Label(progress_box, textvariable=self.status_text, anchor="w").pack(fill=X)
         ttk.Progressbar(progress_box, variable=self.progress_value, maximum=100).pack(fill=X, pady=(6, 2))
+        Label(progress_box, textvariable=self.time_text, anchor="w", fg="#2f5d80").pack(fill=X)
 
         action_row = Frame(outer)
         action_row.pack(fill=X, pady=(10, 8))
@@ -211,6 +220,20 @@ class VideoUpscalerApp:
         self.log.pack(fill=BOTH, expand=True)
         self._append_log("영상·이미지 업스케일 또는 영상 노이즈 제거 탭에서 작업을 선택하세요.\n")
         self._append_log("이미지 폴더 모드는 이미 존재하는 결과를 건너뛰어 중단 후 이어서 처리할 수 있습니다.\n")
+
+    def _fit_layout(self) -> None:
+        # Notebook otherwise reserves the tallest tab even on the video tab,
+        # which can push timing/actions below the bottom of the initial window.
+        self.root.update_idletasks()
+        selected = self.notebook.select()
+        if not selected:
+            return
+        active = self.notebook.nametowidget(selected)
+        self.notebook.configure(height=active.winfo_reqheight())
+        self.root.update_idletasks()
+        height = min(max(self.root.winfo_height(), self.root.winfo_reqheight()),
+                     self.root.winfo_screenheight()-100)
+        self.root.geometry(f"{max(860, self.root.winfo_width())}x{height}")
 
     def _build_video_tab(self) -> None:
         files = LabelFrame(self.video_tab, text="영상 파일", padx=10, pady=8)
@@ -756,6 +779,7 @@ class VideoUpscalerApp:
                 self.pipeline = None
 
         self.worker = threading.Thread(target=worker, daemon=True)
+        self._begin_timing()
         self.worker.start()
 
     def _start_image(self, denoise_only: bool = False) -> None:
@@ -816,6 +840,7 @@ class VideoUpscalerApp:
                 self.pipeline = None
 
         self.worker = threading.Thread(target=worker, daemon=True)
+        self._begin_timing()
         self.worker.start()
 
     def _start_clean(self) -> None:
@@ -860,6 +885,7 @@ class VideoUpscalerApp:
                 self.pipeline = None
 
         self.worker = threading.Thread(target=worker, daemon=True)
+        self._begin_timing()
         self.worker.start()
 
     def _stop(self) -> None:
@@ -870,7 +896,46 @@ class VideoUpscalerApp:
         if self.pipeline:
             self.pipeline.cancel()
 
+    def _begin_timing(self) -> None:
+        self._clock_started = time.monotonic()
+        self._clock_progress = 0.0
+        self._clock_last_tick = -1
+        self._append_log(f"작업 시작: {datetime.now().astimezone():%Y-%m-%d %H:%M:%S}")
+        self._update_timing()
+
+    def _update_timing(self) -> None:
+        if self._clock_started is None:
+            return
+        elapsed = max(0, time.monotonic() - self._clock_started)
+        if int(elapsed) == self._clock_last_tick:
+            return
+        self._clock_last_tick = int(elapsed)
+        progress = self._clock_progress
+        if elapsed >= 10 and .05 <= progress < .995:
+            # Overall progress is stage-weighted, not a frame-time guarantee.
+            # Explicitly label this estimate; it is revised as stages advance.
+            remaining = elapsed * (1-progress) / progress
+            predicted = datetime.now().astimezone() + timedelta(seconds=remaining)
+            estimate = f"대략 완료 예상 {predicted:%m/%d %H:%M:%S} (단계별 편차 있음)"
+        elif progress >= .995:
+            estimate = "최종 저장·검증 중"
+        else:
+            estimate = "완료 예상 계산 중"
+        self.time_text.set(f"경과 {format_duration(elapsed)}  |  {estimate}")
+
+    def _finish_timing(self) -> None:
+        if self._clock_started is None:
+            return
+        elapsed = max(0, time.monotonic() - self._clock_started)
+        completed = self.status_text.get() == "완료"
+        label = "완료 시각" if completed else "종료 시각"
+        text = f"{label} {datetime.now().astimezone():%Y-%m-%d %H:%M:%S}  |  총 소요 {format_duration(elapsed)}"
+        self.time_text.set(text)
+        self._append_log(text)
+        self._clock_started = None
+
     def _set_idle(self) -> None:
+        self._finish_timing()
         self.run_button.config(state="normal")
         self.stop_button.config(state="disabled")
 
@@ -982,6 +1047,8 @@ class VideoUpscalerApp:
             elif event == "progress":
                 value, message = payload  # type: ignore[misc]
                 self.progress_value.set(float(value) * 100)
+                self._clock_progress = max(0.0, min(1.0, float(value)))
+                self._clock_last_tick = -1
                 self.status_text.set(f"{message} ({float(value) * 100:.1f}%)")
             elif event == "probe":
                 info = payload
@@ -1056,6 +1123,7 @@ class VideoUpscalerApp:
                 else:
                     self.status_text.set("AI 엔진 설치 실패")
                     messagebox.showerror("설치 실패", "로그를 확인해 주세요.")
+        self._update_timing()
         self.root.after(100, self._drain_events)
 
     def _on_close(self) -> None:
