@@ -84,6 +84,8 @@ OUTPUT_FORMATS = {
 }
 QUALITY_MODES = {"고화질 / 큰 용량": "high", "균형": "balanced", "작은 용량": "small"}
 IMAGE_OUTPUT_FORMATS = {"PNG (투명도/무손실)": "png", "JPG (작은 용량)": "jpg", "WebP": "webp"}
+IMAGE_RGB_PNG = 'PNG (알파 없음/무손실)'
+IMAGE_UPSCALE_FORMATS = {IMAGE_RGB_PNG: 'png', **IMAGE_OUTPUT_FORMATS}
 IMAGE_QUALITY = {"최고 품질": 96, "고품질": 92, "균형": 85, "작은 용량": 75}
 CLEAN_STRENGTHS = {
     "처리 안 함 (형식 변환만)": "none",
@@ -132,7 +134,7 @@ class VideoUpscalerApp:
         self.image_content_mode = StringVar(value="애니메이션 / 일러스트")
         self.image_denoise = StringVar(value="사용 안 함")
         self.image_backend = StringVar(value="AI (Real-ESRGAN)")
-        self.image_output_format = StringVar(value="PNG (투명도/무손실)")
+        self.image_output_format = StringVar(value=IMAGE_RGB_PNG)
         self.image_quality = StringVar(value="고품질")
         self.image_detail_preserve = StringVar(value="원본 70% (형태 우선)")
         self.image_overwrite = BooleanVar(value=False)
@@ -323,7 +325,7 @@ class VideoUpscalerApp:
         row2 = Frame(options)
         row2.pack(fill=X, pady=3)
         self._option(row2, "처리 방식", self.image_backend, list(BACKENDS))
-        self._option(row2, "출력 형식", self.image_output_format, list(IMAGE_OUTPUT_FORMATS), menu_width=22)
+        self._option(row2, "출력 형식", self.image_output_format, list(IMAGE_UPSCALE_FORMATS), menu_width=22)
         self._option(row2, "저장 품질", self.image_quality, list(IMAGE_QUALITY))
         detail_row = Frame(options)
         detail_row.pack(fill=X, pady=3)
@@ -336,7 +338,7 @@ class VideoUpscalerApp:
         ).pack(anchor="w", pady=(6, 2))
         Label(
             options,
-            text="PNG·WebP는 투명도를 유지합니다. 투명 이미지에서 노이즈 제거는 알파 보존을 위해 자동 생략됩니다.",
+            text="기본 PNG는 처리 전 알파를 제거하고 흰 배경으로 합성합니다. PNG 저장은 무손실이며 AI 결과는 원본과 달라집니다.\n투명도가 필요하면 PNG (투명도/무손실) 또는 WebP를 선택하세요.",
             anchor="w",
             fg="#666666",
         ).pack(fill=X, pady=(2, 0))
@@ -813,7 +815,7 @@ class VideoUpscalerApp:
         self.image_info_text.set(f"폴더 일괄 처리: 지원 이미지 {count:,}개")
 
     def _image_suffix(self) -> str:
-        value = IMAGE_OUTPUT_FORMATS[self.image_output_format.get()]
+        value = IMAGE_UPSCALE_FORMATS[self.image_output_format.get()]
         return ".jpg" if value == "jpg" else f".{value}"
 
     def _set_default_image_output(self) -> None:
@@ -841,7 +843,7 @@ class VideoUpscalerApp:
             )
         else:
             suffix = self._image_suffix()
-            format_name = IMAGE_OUTPUT_FORMATS[self.image_output_format.get()].upper()
+            format_name = IMAGE_UPSCALE_FORMATS[self.image_output_format.get()].upper()
             path = filedialog.asksaveasfilename(
                 title="결과 이미지 저장",
                 defaultextension=suffix,
@@ -865,7 +867,8 @@ class VideoUpscalerApp:
             content_mode=CONTENT_MODES[self.image_content_mode.get()],
             denoise=DENOISE_MODES[self.image_denoise.get()],
             backend=BACKENDS[self.image_backend.get()],
-            output_format=IMAGE_OUTPUT_FORMATS[self.image_output_format.get()],
+            output_format=IMAGE_UPSCALE_FORMATS[self.image_output_format.get()],
+            remove_alpha=self.image_output_format.get() == IMAGE_RGB_PNG,
             quality=IMAGE_QUALITY[self.image_quality.get()],
             detail_preserve=DETAIL_PRESERVE[self.image_detail_preserve.get()],
             overwrite=self.image_overwrite.get(),

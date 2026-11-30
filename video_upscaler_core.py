@@ -109,6 +109,7 @@ class ImageUpscaleSettings:
     prep_strength: str = "balanced"
     prep_saturation: float = 1.0
     prep_png16: bool = False
+    remove_alpha: bool = False
 
 
 @dataclass(frozen=True)
@@ -1642,6 +1643,22 @@ class ImageUpscalePipeline:
     def _normalize(self, source: Path, target: Path, info: ImageInfo) -> None:
         filters: list[str] = []
         denoise = self._denoise_filter(self.settings.denoise)
+        if self.settings.remove_alpha:
+            command = [self.ffmpeg, '-hide_banner', '-y', '-i', str(source)]
+            if info.has_alpha:
+                # Composite in RGB so opaque colors avoid a YUV round trip.
+                graph = (f'color=white:s={info.width}x{info.height},format=rgb24[bg];'
+                         '[0:v]format=rgba[fg];[bg][fg]overlay=shortest=1:format=rgb,'
+                         'format=rgb24')
+                if denoise:
+                    graph += ',' + denoise + ',format=rgb24'
+                command += ['-filter_complex', graph]
+                self.log('알파 제거: AI 처리 전에 흰 배경으로 합성합니다 (RGB PNG).')
+            else:
+                command += ['-vf', (denoise + ',' if denoise else '') + 'format=rgb24']
+            command += ['-frames:v', '1', '-c:v', 'png', str(target)]
+            self._run_process(command)
+            return
         if info.has_alpha:
             filters.append("format=rgba")
             if denoise:
@@ -1728,6 +1745,15 @@ class ImageUpscalePipeline:
         result = stage / "detail_preserved.png"
         width, height = info.width * self.settings.scale, info.height * self.settings.scale
         self.log(f"원본 보존: AI {100-self.settings.detail_preserve}% + 원본 {self.settings.detail_preserve}%")
+        if self.settings.remove_alpha:
+            self._run_process([
+                self.ffmpeg, '-hide_banner', '-y', '-i', str(upscaled), '-i', str(source),
+                '-filter_complex', f'[0:v]format=gbrp[ai];'
+                f'[1:v]scale={width}:{height}:flags=lanczos,format=gbrp[orig];'
+                f"[ai][orig]blend=all_expr='A*{1-weight:.4f}+B*{weight:.4f}',format=rgb24[out]",
+                '-map', '[out]', '-frames:v', '1', '-c:v', 'png', str(result),
+            ])
+            return result
         self._run_process([
             self.ffmpeg, "-hide_banner", "-y", "-i", str(upscaled), "-i", str(source),
             "-filter_complex",
@@ -1825,11 +1851,14 @@ class ImageUpscalePipeline:
                 )
                 normalized = stage / "input.png"
                 self._normalize(source, normalized, info)
+                if self.settings.remove_alpha:
+                    info = replace(info, has_alpha=False, pixel_format='rgb24')
                 upscaled = self._upscale(normalized, stage)
                 if not 0 <= self.settings.detail_preserve <= 100:
                     raise PipelineError("원본 보존 비율은 0~100이어야 합니다.")
                 if self.settings.detail_preserve and self.settings.backend == "ai":
-                    upscaled = self._preserve_details(source, upscaled, stage, info)
+                    reference = normalized if self.settings.remove_alpha else source
+                    upscaled = self._preserve_details(reference, upscaled, stage, info)
                 self._write_output(upscaled, target, info)
                 if not target.is_file() or target.stat().st_size == 0:
                     raise PipelineError(f"결과 이미지가 생성되지 않았습니다: {target}")
