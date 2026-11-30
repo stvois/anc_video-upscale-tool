@@ -257,9 +257,9 @@ class VideoUpscalerApp:
         Label(options, text="ProRes 422: 편집용 MOV · 10비트 4:2:2 · CPU 인코딩 · 비트레이트 자동/파일 큼", fg="#666666", anchor="w").pack(fill=X)
         bitrate_row = Frame(options)
         bitrate_row.pack(fill=X, pady=4)
-        Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate, state="disabled").pack(side=LEFT)
+        Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate).pack(side=LEFT)
         Label(bitrate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
-        Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7, state="disabled").pack(side=LEFT)
+        Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7).pack(side=LEFT)
         Label(options, text="고속/스트리밍: NVIDIA FP16 · 출력 10비트 · 노이즈/RIFE 끔 · 스트리밍은 PNG/이어하기 캐시 없음", fg="#666666", anchor="w").pack(fill=X)
         detail_row = Frame(options)
         detail_row.pack(fill=X, pady=3)
@@ -569,8 +569,8 @@ class VideoUpscalerApp:
             keep_cache=self.keep_cache.get(),
             detail_preserve=DETAIL_PRESERVE[self.detail_preserve.get()],
             precision_device=PRECISION_DEVICES[self.precision_device.get()],
-            preserve_bitrate=False,
-            minimum_mbps=0.0,
+            preserve_bitrate=self.upscale_preserve_bitrate.get(),
+            minimum_mbps=float(self.upscale_minimum_mbps.get().strip() or '0'),
         )
 
     def _choose_clean_input(self) -> None:
