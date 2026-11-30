@@ -53,7 +53,8 @@ DETAIL_PRESERVE = {"사용 안 함 (AI 100%)": 0, "원본 30% (권장 시작값)
 CONTENT_MODES = {"실사 / 범용": "real", "애니메이션 / 일러스트": "anime"}
 DENOISE_MODES = {"사용 안 함": "none", "약하게": "low", "보통": "medium", "강하게": "high"}
 BACKENDS = {"AI (Real-ESRGAN)": "ai", "일반 고품질 (Lanczos)": "lanczos"}
-VIDEO_BACKENDS = {**BACKENDS, "고정밀 AI (16비트 SDR)": "precision"}
+VIDEO_BACKENDS = {**BACKENDS, "고정밀 AI (16비트 SDR)": "precision",
+                  "고정밀 AI 고속 (NVIDIA FP16)": "precision_fp16"}
 PRECISION_DEVICES = {"자동 (NVIDIA 우선)": "auto", "NVIDIA GPU (CUDA)": "cuda", "CPU": "cpu"}
 ORIGINAL_KEEP = {"사용 안 함": 0, "원본 30%": 30, "원본 50%": 50, "원본 70% (형태 우선)": 70}
 IMAGE_DENOISE_DEVICES = {"NVIDIA GPU (Vulkan)": "nvidia", "CPU": "cpu"}
@@ -155,6 +156,7 @@ class VideoUpscalerApp:
         self._build_ui()
         self.scale.trace_add("write", self._refresh_output_hint)
         self.output_format.trace_add("write", self._on_output_format_change)
+        self.backend.trace_add("write", self._on_backend_change)
         self.clean_codec.trace_add("write", self._on_clean_format_change)
         self.clean_strength.trace_add("write", self._on_clean_strength_change)
         self.image_scale.trace_add("write", self._refresh_image_output_hint)
@@ -234,7 +236,7 @@ class VideoUpscalerApp:
         Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate).pack(side=LEFT)
         Label(bitrate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
         Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7).pack(side=LEFT)
-        Label(options, text="고정밀 AI: SDR 전용 · 10비트 출력 선택 · 노이즈/RIFE 끔. 일반 AI 중간 처리는 8비트입니다.", fg="#666666", anchor="w").pack(fill=X)
+        Label(options, text="고속 FP16: NVIDIA 전용 · 16비트 캐시 유지(임시 용량 증가) · 출력 10비트 · 노이즈/RIFE 끔", fg="#666666", anchor="w").pack(fill=X)
         detail_row = Frame(options)
         detail_row.pack(fill=X, pady=3)
         self._option(detail_row, "원본 보존", self.detail_preserve, list(DETAIL_PRESERVE), menu_width=28)
@@ -479,6 +481,14 @@ class VideoUpscalerApp:
     def _refresh_output_hint(self, *_args) -> None:
         if self.input_path.get() and (not self.output_path.get() or "_upscaled_" in Path(self.output_path.get()).stem):
             self._set_default_output()
+
+    def _on_backend_change(self, *_args) -> None:
+        if VIDEO_BACKENDS[self.backend.get()] == 'precision_fp16':
+            self.precision_device.set('NVIDIA GPU (CUDA)')
+            self.denoise.set('사용 안 함')
+            self.interpolation.set(False)
+            if OUTPUT_FORMATS[self.output_format.get()][0] not in {'h265_10', 'prores422'}:
+                self.output_format.set('MP4 H.265 10비트')
 
     def _on_output_format_change(self, *_args) -> None:
         self._refresh_output_hint()
