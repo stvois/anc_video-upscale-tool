@@ -28,6 +28,8 @@ if (-not (Test-Path -LiteralPath $ExeSource)) {
 Write-Output "[INFO] Ensuring AI engines are installed."
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ProjectRoot "setup_video_ai_engines.ps1")
 if ($LASTEXITCODE -ne 0) { throw "AI engine setup failed." }
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ProjectRoot 'setup_comparison_player.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'GPU comparison player setup failed.' }
 
 if ($env:VIDEO_UPSCALER_DATA_DIR) {
     $DataRoot = $env:VIDEO_UPSCALER_DATA_DIR
@@ -61,6 +63,13 @@ if (-not (Test-Path -LiteralPath $PillowNotice)) { throw "Pillow license missing
 $PillowNotices = Join-Path $PortableRoot "third_party\pillow"
 New-Item -ItemType Directory -Force -Path $PillowNotices | Out-Null
 Copy-Item -LiteralPath $PillowNotice -Destination $PillowNotices
+$MpvSource = Join-Path $DataRoot 'tools\mpv'
+$MpvDestination = Join-Path $PortableRoot 'tools\mpv'
+New-Item -ItemType Directory -Force -Path $MpvDestination | Out-Null
+foreach ($Name in @('mpv.exe','d3dcompiler_43.dll','doc','COPYING.GPLv2','BUILD_SOURCE.txt')) {
+    $Source = Join-Path $MpvSource $Name
+    if (Test-Path -LiteralPath $Source) { Copy-Item -LiteralPath $Source -Destination $MpvDestination -Recurse }
+}
 
 Write-Output "[INFO] Copying selected Real-ESRGAN models."
 $RealDest = Join-Path $PortableRoot "tools\realesrgan"

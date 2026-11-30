@@ -40,6 +40,7 @@ class Media:
     alpha: bool
     pixel_format: str
     codec: str
+    sample_aspect: float = 1.
 
     @classmethod
     def probe(cls, path: str) -> 'Media':
@@ -66,14 +67,19 @@ class Media:
         except (ValueError, ZeroDivisionError):
             fps = 0
         width, height = int(stream['width']), int(stream['height'])
+        try:
+            sar=float(Fraction(str(stream.get('sample_aspect_ratio') or '1:1').replace(':','/')))
+            if not math.isfinite(sar) or sar<=0: sar=1.
+        except (ValueError,ZeroDivisionError): sar=1.
         rotation = next((float(s.get('rotation', 0)) for s in stream.get('side_data_list', [])
                          if 'rotation' in s), float(stream.get('tags', {}).get('rotate', 0)))
         if round(rotation) % 180 == 90:
             width, height = height, width
+            sar=1/sar
         fmt = str(stream.get('pix_fmt', 'unknown'))
         alpha = (fmt.startswith(('rgba', 'bgra', 'argb', 'abgr', 'gbrap', 'yuva', 'ya')) or fmt == 'pal8')
         return cls(str(Path(path).resolve()), width, height, duration, fps or 24,
-                   image, alpha, fmt, str(stream.get('codec_name', 'unknown')))
+                   image, alpha, fmt, str(stream.get('codec_name', 'unknown')),sar)
 
 
 def common_range(a: Media, b: Media, offset: float) -> tuple[float, float]:

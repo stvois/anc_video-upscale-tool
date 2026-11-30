@@ -39,12 +39,14 @@ try {
         --onefile `
         --windowed `
         --name "VideoUpscaler" `
+        --manifest "VideoUpscaler.manifest" `
         --copy-metadata "Pillow" `
         --add-data "setup_video_ai_engines.ps1;." `
         --add-data "setup_precision.ps1;." `
         --add-data "precision_upscale.py;." `
         --add-data "precision_stream.py;." `
         --add-data "gpu_clean.py;." `
+        --add-data "setup_comparison_player.ps1;." `
         "video_upscaler_gui.py"
 
     if ($LASTEXITCODE -ne 0) {
