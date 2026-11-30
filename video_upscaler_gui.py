@@ -99,7 +99,7 @@ class VideoUpscalerApp:
         self.backend = StringVar(value="AI (Real-ESRGAN)")
         self.output_format = StringVar(value="MOV Apple ProRes 422 (편집용)")
         self.quality = StringVar(value="고화질 / 큰 용량")
-        self.upscale_preserve_bitrate = BooleanVar(value=True)
+        self.upscale_preserve_bitrate = BooleanVar(value=False)
         self.upscale_minimum_mbps = StringVar(value="0")
         self.interpolation = BooleanVar(value=False)
         self.hardware_encode = BooleanVar(value=True)
@@ -143,7 +143,7 @@ class VideoUpscalerApp:
         self.clean_deband = BooleanVar(value=False)
         self.clean_codec = StringVar(value="H.265 10비트 (권장)")
         self.clean_quality = StringVar(value="고화질 / 큰 용량")
-        self.clean_preserve_bitrate = BooleanVar(value=True)
+        self.clean_preserve_bitrate = BooleanVar(value=False)
         self.clean_minimum_mbps = StringVar(value="0")
         self.clean_original = StringVar(value="사용 안 함")
         self.clean_shadow_only = BooleanVar(value=False)
@@ -257,9 +257,9 @@ class VideoUpscalerApp:
         Label(options, text="ProRes 422: 편집용 MOV · 10비트 4:2:2 · CPU 인코딩 · 비트레이트 자동/파일 큼", fg="#666666", anchor="w").pack(fill=X)
         bitrate_row = Frame(options)
         bitrate_row.pack(fill=X, pady=4)
-        Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate).pack(side=LEFT)
+        Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate, state="disabled").pack(side=LEFT)
         Label(bitrate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
-        Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7).pack(side=LEFT)
+        Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7, state="disabled").pack(side=LEFT)
         Label(options, text="고속/스트리밍: NVIDIA FP16 · 출력 10비트 · 노이즈/RIFE 끔 · 스트리밍은 PNG/이어하기 캐시 없음", fg="#666666", anchor="w").pack(fill=X)
         detail_row = Frame(options)
         detail_row.pack(fill=X, pady=3)
@@ -388,10 +388,10 @@ class VideoUpscalerApp:
         Label(options, text="ProRes 422: CPU 인코딩 · 비트레이트 자동(최소 검사는 유지) · 압축 품질 메뉴 미적용", fg="#666666", anchor="w").pack(fill=X)
         rate_row = Frame(options)
         rate_row.pack(fill=X, pady=4)
-        Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate).pack(side=LEFT)
+        Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate, state="disabled").pack(side=LEFT)
         Label(rate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
-        Entry(rate_row, textvariable=self.clean_minimum_mbps, width=7).pack(side=LEFT)
-        Label(options, text="CBR 켬: 압축 품질 대신 비트레이트 기준 · 채움 데이터 포함 가능 · 무손실 보장은 아님", fg="#666666", anchor="w").pack(fill=X)
+        Entry(rate_row, textvariable=self.clean_minimum_mbps, width=7, state="disabled").pack(side=LEFT)
+        Label(options, text="비트레이트 유지/최소값은 사용 안 함으로 잠금 · H.264/H.265는 압축 품질, ProRes는 프로파일 기준", fg="#666666", anchor="w").pack(fill=X)
         extra = Frame(options)
         extra.pack(fill=X, pady=5)
         self._option(extra, "원본 유지", self.clean_original, list(ORIGINAL_KEEP), menu_width=24)
@@ -569,8 +569,8 @@ class VideoUpscalerApp:
             keep_cache=self.keep_cache.get(),
             detail_preserve=DETAIL_PRESERVE[self.detail_preserve.get()],
             precision_device=PRECISION_DEVICES[self.precision_device.get()],
-            preserve_bitrate=self.upscale_preserve_bitrate.get(),
-            minimum_mbps=float(self.upscale_minimum_mbps.get().strip() or '0'),
+            preserve_bitrate=False,
+            minimum_mbps=0.0,
         )
 
     def _choose_clean_input(self) -> None:
@@ -620,8 +620,8 @@ class VideoUpscalerApp:
             glow_only=self.clean_glow_only.get(),
             combined_clean=self.clean_combined.get(),
             filter_device=CLEAN_FILTER_DEVICES[self.clean_filter_device.get()],
-            preserve_bitrate=self.clean_preserve_bitrate.get(),
-            minimum_mbps=float(self.clean_minimum_mbps.get().strip() or '0'),
+            preserve_bitrate=False,
+            minimum_mbps=0.0,
             glow_color=GLOW_COLORS[self.clean_glow_color.get()],
         )
 
