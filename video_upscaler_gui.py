@@ -61,6 +61,7 @@ CLEAN_FILTER_DEVICES = {"CPU (기존 방식)": "cpu", "NVIDIA GPU (CUDA)": "cuda
 GLOW_COLORS = {"청색·시안 (기존)": "blue", "적색·주황": "red", "황색·금색": "yellow",
                "보라·자홍": "magenta", "흰색·전체 (밝기 기준)": "all"}
 OUTPUT_FORMATS = {
+    "MOV Apple ProRes 422 (편집용)": ("prores422", ".mov"),
     "MP4 H.265 10비트": ("h265_10", ".mp4"),
     "MKV H.265 10비트": ("h265_10", ".mkv"),
     "MP4 H.264 (호환성 우선)": ("h264", ".mp4"),
@@ -71,11 +72,12 @@ QUALITY_MODES = {"고화질 / 큰 용량": "high", "균형": "balanced", "작은
 IMAGE_OUTPUT_FORMATS = {"PNG (투명도/무손실)": "png", "JPG (작은 용량)": "jpg", "WebP": "webp"}
 IMAGE_QUALITY = {"최고 품질": 96, "고품질": 92, "균형": 85, "작은 용량": 75}
 CLEAN_STRENGTHS = {
+    "처리 안 함 (형식 변환만)": "none",
     "약하게 (디테일 우선)": "light",
     "균형 (클린 영상 권장)": "balanced",
     "강하게 (심한 노이즈)": "strong",
 }
-CLEAN_CODECS = {"H.265 10비트 (권장)": "h265", "H.264 (호환성 우선)": "h264"}
+CLEAN_CODECS = {"H.265 10비트 (권장)": "h265", "H.264 (호환성 우선)": "h264", "MOV Apple ProRes 422": "prores422"}
 
 
 class VideoUpscalerApp:
@@ -153,6 +155,8 @@ class VideoUpscalerApp:
         self._build_ui()
         self.scale.trace_add("write", self._refresh_output_hint)
         self.output_format.trace_add("write", self._on_output_format_change)
+        self.clean_codec.trace_add("write", self._on_clean_format_change)
+        self.clean_strength.trace_add("write", self._on_clean_strength_change)
         self.image_scale.trace_add("write", self._refresh_image_output_hint)
         self.image_output_format.trace_add("write", self._refresh_image_output_hint)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -224,6 +228,7 @@ class VideoUpscalerApp:
         self._option(row2, "처리 방식", self.backend, list(VIDEO_BACKENDS))
         self._option(row2, "출력 형식", self.output_format, list(OUTPUT_FORMATS), menu_width=25)
         self._option(row2, "압축 품질", self.quality, list(QUALITY_MODES))
+        Label(options, text="ProRes 422: 편집용 MOV · 10비트 4:2:2 · CPU 인코딩 · 비트레이트 자동/파일 큼", fg="#666666", anchor="w").pack(fill=X)
         bitrate_row = Frame(options)
         bitrate_row.pack(fill=X, pady=4)
         Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate).pack(side=LEFT)
@@ -353,6 +358,7 @@ class VideoUpscalerApp:
         self._option(row, "제거 강도", self.clean_strength, list(CLEAN_STRENGTHS), menu_width=24)
         self._option(row, "출력 코덱", self.clean_codec, list(CLEAN_CODECS), menu_width=22)
         self._option(row, "압축 품질", self.clean_quality, list(QUALITY_MODES))
+        Label(options, text="ProRes 422: CPU 인코딩 · 비트레이트 자동(최소 검사는 유지) · 압축 품질 메뉴 미적용", fg="#666666", anchor="w").pack(fill=X)
         rate_row = Frame(options)
         rate_row.pack(fill=X, pady=4)
         Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate).pack(side=LEFT)
@@ -405,6 +411,8 @@ class VideoUpscalerApp:
         modes = {"shadow": self.clean_shadow_only, "glow": self.clean_glow_only,
                  "combined": self.clean_combined}
         if modes[name].get():
+            if CLEAN_STRENGTHS[self.clean_strength.get()] == 'none':
+                self.clean_strength.set("균형 (클린 영상 권장)")
             for key, variable in modes.items():
                 if key != name:
                     variable.set(False)
@@ -474,6 +482,24 @@ class VideoUpscalerApp:
 
     def _on_output_format_change(self, *_args) -> None:
         self._refresh_output_hint()
+        if self.output_path.get():
+            self.output_path.set(str(Path(self.output_path.get()).with_suffix(self._output_suffix())))
+
+    def _clean_suffix(self) -> str:
+        return '.mov' if CLEAN_CODECS[self.clean_codec.get()] == 'prores422' else '.mp4'
+
+    def _on_clean_format_change(self, *_args) -> None:
+        if self.clean_output_path.get():
+            self.clean_output_path.set(str(Path(self.clean_output_path.get()).with_suffix(self._clean_suffix())))
+
+    def _on_clean_strength_change(self, *_args) -> None:
+        if CLEAN_STRENGTHS[self.clean_strength.get()] == 'none':
+            self.clean_shadow_only.set(False)
+            self.clean_glow_only.set(False)
+            self.clean_combined.set(False)
+            self.clean_deband.set(False)
+            self.clean_original.set('사용 안 함')
+            self.clean_filter_device.set('CPU (기존 방식)')
 
     def _choose_output(self) -> None:
         initial = self.output_path.get()
@@ -483,7 +509,7 @@ class VideoUpscalerApp:
             defaultextension=suffix,
             initialdir=str(Path(initial).parent) if initial else "",
             initialfile=Path(initial).name if initial else f"upscaled{suffix}",
-            filetypes=[("MKV 영상", "*.mkv")] if suffix == ".mkv" else [("MP4 영상", "*.mp4")],
+            filetypes=[(f"{suffix[1:].upper()} 영상", f"*{suffix}")],
         )
         if path:
             self.output_path.set(path)
@@ -517,7 +543,7 @@ class VideoUpscalerApp:
             return
         self.clean_input_path.set(path)
         source = Path(path)
-        self.clean_output_path.set(str(source.with_name(f"{source.stem}_clean.mp4")))
+        self.clean_output_path.set(str(source.with_name(f"{source.stem}_clean{self._clean_suffix()}")))
         self.clean_info_text.set("영상 정보를 분석하는 중...")
 
         def worker() -> None:
@@ -530,12 +556,13 @@ class VideoUpscalerApp:
 
     def _choose_clean_output(self) -> None:
         initial = self.clean_output_path.get()
+        suffix = self._clean_suffix()
         path = filedialog.asksaveasfilename(
             title="클린 영상 저장",
-            defaultextension=".mp4",
+            defaultextension=suffix,
             initialdir=str(Path(initial).parent) if initial else "",
-            initialfile=Path(initial).name if initial else "clean.mp4",
-            filetypes=[("MP4 영상", "*.mp4")],
+            initialfile=Path(initial).name if initial else f"clean{suffix}",
+            filetypes=[(f"{suffix[1:].upper()} 영상", f"*{suffix}")],
         )
         if path:
             self.clean_output_path.set(path)

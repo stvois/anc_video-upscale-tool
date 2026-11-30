@@ -468,6 +468,8 @@ class VideoUpscalePipeline:
             self.log("주의: 일반적이지 않은 확장자입니다. FFmpeg가 지원하면 계속 처리합니다.")
         if source.resolve() == output.resolve():
             raise PipelineError("입력 파일과 출력 파일은 같을 수 없습니다.")
+        if self.settings.codec == 'prores422' and output.suffix.lower() != '.mov':
+            raise PipelineError('ProRes 422 출력은 .mov 경로를 선택하세요.')
         if self.settings.scale not in {2, 4}:
             raise PipelineError("확대 배율은 2배 또는 4배여야 합니다.")
         if not 0 <= self.settings.minimum_mbps <= 1000:
@@ -479,8 +481,8 @@ class VideoUpscalePipeline:
         if self.settings.backend == "precision":
             if not (USER_DATA_DIR / "precision/Scripts/python.exe").is_file():
                 raise PipelineError("고정밀 엔진이 없습니다. '고정밀 엔진 설치'를 먼저 실행하세요. Python 3.10이 필요합니다.")
-            if self.settings.codec != "h265_10":
-                raise PipelineError("고정밀 AI는 H.265 10비트 출력 형식을 선택하세요.")
+            if self.settings.codec not in {"h265_10", "prores422"}:
+                raise PipelineError("고정밀 AI는 H.265 10비트 또는 ProRes 422 출력 형식을 선택하세요.")
             model = "realesr-animevideov3" if self.settings.content_mode == "anime" else "RealESRGAN_x4plus"
             if not (USER_DATA_DIR / "precision/models" / f"{model}.pth").is_file():
                 raise PipelineError("고정밀 모델이 없습니다. 고정밀 엔진 설치를 완료해 주세요.")
@@ -820,6 +822,8 @@ class VideoUpscalePipeline:
         return self.interpolated_frames
 
     def _encoder_args(self) -> list[str]:
+        if self.settings.codec == 'prores422':
+            return ['-c:v', 'prores_ks', '-profile:v', '2', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcn']
         if self.settings.preserve_bitrate:
             args = VideoDenoisePipeline(VideoDenoiseSettings(
                 self.settings.input_path, self.settings.output_path,
@@ -882,13 +886,13 @@ class VideoUpscalePipeline:
                 command.extend(["-map", f"1:{stream['index']}"])
             if self.info.subtitle_streams and len(supported_subtitles) < len(self.info.subtitle_streams):
                 self.log("주의: MP4와 호환되지 않는 이미지 자막은 제외했습니다. 모두 보존하려면 MKV로 출력하세요.")
-            command.extend(["-c:a", "aac", "-b:a", "320k"])
+            command.extend(["-c:a", "pcm_s24le"] if self.settings.codec == 'prores422' else ["-c:a", "aac", "-b:a", "320k"])
             if supported_subtitles:
                 command.extend(["-c:s", "mov_text"])
         command.extend(self._encoder_args())
         if self.settings.backend == "precision":
             command.extend(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"])
-        if self.settings.codec != "h265_10":
+        if self.settings.codec not in {"h265_10", "prores422"}:
             command.extend(["-pix_fmt", "yuv420p"])
         command.extend(["-map_metadata", "1", "-map_chapters", "1"])
         if not is_mkv:
@@ -911,6 +915,7 @@ class VideoUpscalePipeline:
             VideoDenoisePipeline(VideoDenoiseSettings(
                 self.settings.input_path, str(output), preserve_bitrate=True,
                 minimum_mbps=self.settings.minimum_mbps,
+                codec='prores422' if self.settings.codec == 'prores422' else 'h265',
             ), log=self.log)._verify_bitrate(output)
         self.log(f"완료: {output}")
         return output
@@ -920,6 +925,7 @@ class VideoDenoisePipeline:
     """Clean compression blotches/noise without changing resolution or FPS."""
 
     FILTERS = {
+        "none": "null",
         "light": "hqdn3d=1.5:1.5:6:6",
         # This preset is intentionally identical to the existing medium
         # extraction filter. It best matched the supplied clean reference.
@@ -972,8 +978,12 @@ class VideoDenoisePipeline:
             raise PipelineError("지원하지 않는 노이즈 제거 강도입니다.")
         if self.settings.glow_color not in {"blue", "red", "yellow", "magenta", "all"}:
             raise PipelineError("지원하지 않는 발광 색상입니다.")
-        if self.settings.codec not in {"h264", "h265"}:
+        if self.settings.codec not in {"h264", "h265", "prores422"}:
             raise PipelineError("지원하지 않는 영상 코덱입니다.")
+        if self.settings.codec == 'prores422' and output.suffix.lower() != '.mov':
+            raise PipelineError('ProRes 422 출력은 .mov 경로를 선택하세요.')
+        if self.settings.strength == 'none' and any((self.settings.shadow_only, self.settings.glow_only, self.settings.combined_clean, self.settings.deband)):
+            raise PipelineError('형식 변환만 하려면 암부·발광부·통합·밴딩 옵션을 모두 꺼주세요.')
         if not 0 <= self.settings.minimum_mbps <= 1000:
             raise PipelineError("최소 비트레이트는 0~1000 Mbps로 입력하세요.")
         if not self.ffmpeg or not self.ffprobe:
@@ -1082,6 +1092,9 @@ class VideoDenoisePipeline:
                 "[base][clean][mask]maskedmerge,format=yuv420p10le")
 
     def _encoder_args(self) -> list[str]:
+        if self.settings.codec == 'prores422':
+            self.log('ProRes 422: 10비트 4:2:2 표준 프로파일 / CPU 인코딩 / CBR 목표 미적용')
+            return ['-c:v', 'prores_ks', '-profile:v', '2', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcn']
         if self.settings.preserve_bitrate:
             return self._bitrate_encoder_args()
         quality = {
@@ -1177,7 +1190,10 @@ class VideoDenoisePipeline:
         # Startup buffering can make short-clip averages undershoot CBR targets.
         target = ((int(floor * 1.15) + 999) // 1000) * 1000
         self._bitrate_cache = (floor, target)
-        self.log(f'비트레이트 유지: 최소 {floor/1e6:.3f} Mbps / CBR 목표 {target/1e6:.3f} Mbps')
+        if self.settings.codec == 'prores422':
+            self.log(f'ProRes 자동 비트레이트 / 완료 시 최소 {floor/1e6:.3f} Mbps 이상 검사')
+        else:
+            self.log(f'비트레이트 유지: 최소 {floor/1e6:.3f} Mbps / CBR 목표 {target/1e6:.3f} Mbps')
         return self._bitrate_cache
 
     def _bitrate_encoder_args(self) -> list[str]:
@@ -1275,7 +1291,8 @@ class VideoDenoisePipeline:
             f"입력: {self.info.width}x{self.info.height}, {self.info.fps:.3f}fps, "
             f"{format_duration(self.info.duration)}"
         )
-        self.log("해상도와 FPS를 유지하며 노이즈만 제거합니다.")
+        self.log("해상도와 FPS를 유지하며 형식만 변환합니다." if self.settings.strength == 'none'
+                 else "해상도와 FPS를 유지하며 노이즈만 제거합니다.")
         if self.settings.filter_device == "cuda":
             mode_name = "암부" if self.settings.shadow_only else "발광부" if self.settings.glow_only else "통합"
             self.log(f"{mode_name} 필터: NVIDIA CUDA / 최종 인코딩 장치는 별도 설정입니다.")
@@ -1310,7 +1327,8 @@ class VideoDenoisePipeline:
             command.extend(["-map", f"0:{stream['index']}"])
         if self.info.subtitle_streams and len(supported_subtitles) < len(self.info.subtitle_streams):
             self.log("주의: MP4와 호환되지 않는 이미지 자막은 제외했습니다.")
-        command.extend(["-vf", self._video_filter(), "-c:a", "aac", "-b:a", "320k"])
+        command.extend(["-vf", self._video_filter()])
+        command.extend(['-c:a', 'pcm_s24le'] if self.settings.codec == 'prores422' else ["-c:a", "aac", "-b:a", "320k"])
         if supported_subtitles:
             command.extend(["-c:s", "mov_text"])
         command.extend(self._encoder_args())
@@ -1367,7 +1385,8 @@ class VideoDenoisePipeline:
             self.log("주의: MP4 비호환 이미지 자막은 제외됩니다.")
         if subtitles:
             encode += ['-c:s', 'mov_text']
-        encode += ['-vf', 'scale=out_color_matrix=bt709:out_range=tv', '-c:a', 'aac', '-b:a', '320k']
+        encode += ['-vf', 'scale=out_color_matrix=bt709:out_range=tv']
+        encode += ['-c:a', 'pcm_s24le'] if self.settings.codec == 'prores422' else ['-c:a', 'aac', '-b:a', '320k']
         encode += self._encoder_args()
         encode += ['-map_metadata', '1', '-map_chapters', '1', '-colorspace', 'bt709',
                    '-color_primaries', metadata.get('color_primaries', 'bt709'),
