@@ -58,6 +58,8 @@ PRECISION_DEVICES = {"자동 (NVIDIA 우선)": "auto", "NVIDIA GPU (CUDA)": "cud
 ORIGINAL_KEEP = {"사용 안 함": 0, "원본 30%": 30, "원본 50%": 50, "원본 70% (형태 우선)": 70}
 IMAGE_DENOISE_DEVICES = {"NVIDIA GPU (Vulkan)": "nvidia", "CPU": "cpu"}
 CLEAN_FILTER_DEVICES = {"CPU (기존 방식)": "cpu", "NVIDIA GPU (CUDA)": "cuda"}
+GLOW_COLORS = {"청색·시안 (기존)": "blue", "적색·주황": "red", "황색·금색": "yellow",
+               "보라·자홍": "magenta", "흰색·전체 (밝기 기준)": "all"}
 OUTPUT_FORMATS = {
     "MP4 H.265 10비트": ("h265_10", ".mp4"),
     "MKV H.265 10비트": ("h265_10", ".mkv"),
@@ -136,6 +138,7 @@ class VideoUpscalerApp:
         self.clean_original = StringVar(value="사용 안 함")
         self.clean_shadow_only = BooleanVar(value=False)
         self.clean_glow_only = BooleanVar(value=False)
+        self.clean_glow_color = StringVar(value="청색·시안 (기존)")
         self.clean_combined = BooleanVar(value=False)
         self.clean_filter_device = StringVar(value="CPU (기존 방식)")
         self.clean_hardware_encode = BooleanVar(value=True)
@@ -366,12 +369,16 @@ class VideoUpscalerApp:
         Checkbutton(options, text="암부 얼룩 완화 (SDR 전용 / 어두운 영역만 처리 / 밝은 영역 보호)",
                     variable=self.clean_shadow_only,
                     command=lambda: self._select_clean_mode("shadow")).pack(anchor="w", pady=3)
-        Checkbutton(options, text="발광부 갈라짐 완화 (SDR 청색·시안 빛 번짐 / 윤곽 보호)",
+        Checkbutton(options, text="발광부 갈라짐 완화 (SDR / 선택 색상 빛 번짐 / 윤곽 보호)",
                     variable=self.clean_glow_only,
                     command=lambda: self._select_clean_mode("glow")).pack(anchor="w", pady=3)
-        Checkbutton(options, text="통합 완화 (암부 + 청색·시안 발광부 / 한 번만 인코딩)",
+        Checkbutton(options, text="통합 완화 (암부 + 선택 색상 발광부 / 한 번만 인코딩)",
                     variable=self.clean_combined,
                     command=lambda: self._select_clean_mode("combined")).pack(anchor="w", pady=3)
+        color_row = Frame(options)
+        color_row.pack(fill=X, pady=3)
+        self._option(color_row, "발광 색상", self.clean_glow_color, list(GLOW_COLORS), menu_width=26)
+        Label(color_row, text="발광부/통합 모드에 적용 · 따뜻한 색·전체는 피부/조명도 포함 가능", fg="#666666").pack(side=LEFT)
         Checkbutton(
             checks,
             text="색 띠/밴딩도 완화 (그라데이션이 뭉칠 때만 사용)",
@@ -549,6 +556,7 @@ class VideoUpscalerApp:
             filter_device=CLEAN_FILTER_DEVICES[self.clean_filter_device.get()],
             preserve_bitrate=self.clean_preserve_bitrate.get(),
             minimum_mbps=float(self.clean_minimum_mbps.get().strip() or '0'),
+            glow_color=GLOW_COLORS[self.clean_glow_color.get()],
         )
 
     def _is_image_tab(self) -> bool:

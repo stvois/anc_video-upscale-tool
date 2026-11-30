@@ -26,14 +26,28 @@ def guided(image, radius, epsilon):
     return box(a, radius) * image + box(b, radius)
 
 
-def clean(image, strength, keep, banding=False):
+def glow_color_mask(image, color):
+    r, g, b = image[:, 0:1], image[:, 1:2], image[:, 2:3]
+    if color == 'blue':
+        return ((b-r-.015)/.16).clamp(0, 1) * ((g-r+.015)/.16).clamp(0, 1)
+    if color == 'red':
+        return ((r-b-.015)/.16).clamp(0, 1) * ((r-g+.015)/.16).clamp(0, 1)
+    if color == 'yellow':
+        return ((torch.minimum(r,g)-b-.015)/.16).clamp(0, 1) * ((g-r*.5)/.25).clamp(0, 1)
+    if color == 'magenta':
+        return ((torch.minimum(r,b)-g-.015)/.16).clamp(0, 1)
+    if color == 'all':
+        return torch.ones_like(r)
+    raise ValueError('Unsupported glow color: ' + color)
+
+
+def clean(image, strength, keep, banding=False, glow_color='blue'):
     radius, epsilon = {'light': (6, 0.00015), 'balanced': (12, 0.0004),
                        'strong': (20, 0.001)}[strength]
     y = image[:, 0:1] * .2126 + image[:, 1:2] * .7152 + image[:, 2:3] * .0722
     shadow = ((.34 - y) / .28).clamp(0, 1)
-    blue = ((image[:, 2:3] - image[:, 0:1] - .015) / .16).clamp(0, 1)
-    cyan = ((image[:, 1:2] - image[:, 0:1] + .015) / .16).clamp(0, 1)
-    glow = blue * cyan * ((y - .09) / .16).clamp(0, 1)
+    brightness = ((y-.43)/.27).clamp(0, 1) if glow_color == 'all' else ((y-.09)/.16).clamp(0, 1)
+    glow = glow_color_mask(image, glow_color) * brightness
     dx = F.pad((y[:, :, :, 1:] - y[:, :, :, :-1]).abs(), (0, 1, 0, 0))
     dy = F.pad((y[:, :, 1:, :] - y[:, :, :-1, :]).abs(), (0, 0, 0, 1))
     edge = (1 - F.max_pool2d(dx + dy, 9, stride=1, padding=4) / .06).clamp(0, 1)
@@ -88,7 +102,7 @@ def main():
                     array = np.frombuffer(data, dtype='<u2').reshape(height, width, 3)
                     image = torch.from_numpy(array.astype(np.float32).transpose(2, 0, 1).copy())
                     image = image.unsqueeze(0).to('cuda') / 65535
-                    result = clean(image, job['strength'], job['keep'], job['banding'])
+                    result = clean(image, job['strength'], job['keep'], job['banding'], job.get('glow_color', 'blue'))
                     array = (result[0].permute(1, 2, 0) * 65535).round().cpu().numpy().astype('<u2')
                     encoder.stdin.write(array.tobytes())
                     frame += 1

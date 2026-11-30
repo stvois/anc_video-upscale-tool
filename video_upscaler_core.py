@@ -124,6 +124,7 @@ class VideoDenoiseSettings:
     filter_device: str = "cpu"
     preserve_bitrate: bool = False
     minimum_mbps: float = 0.0
+    glow_color: str = "blue"
 
 
 @dataclass
@@ -969,6 +970,8 @@ class VideoDenoisePipeline:
             raise PipelineError("입력 파일과 출력 파일은 같을 수 없습니다.")
         if self.settings.strength not in self.FILTERS:
             raise PipelineError("지원하지 않는 노이즈 제거 강도입니다.")
+        if self.settings.glow_color not in {"blue", "red", "yellow", "magenta", "all"}:
+            raise PipelineError("지원하지 않는 발광 색상입니다.")
         if self.settings.codec not in {"h264", "h265"}:
             raise PipelineError("지원하지 않는 영상 코덱입니다.")
         if not 0 <= self.settings.minimum_mbps <= 1000:
@@ -1040,10 +1043,17 @@ class VideoDenoisePipeline:
         keep = self.settings.original_keep / 100
         if not 0 <= keep <= 1:
             raise PipelineError("원본 유지 비율은 0~100이어야 합니다.")
-        # Select blue/cyan midtones and glow, not every bright object. Mask
-        # and edge protection stay 10-bit. Chroma planes have full resolution.
-        glow = (f"1023*clip((cb(X,Y)-512)/48,0,1)*clip((556-cr(X,Y))/60,0,1)"
-                f"*clip((lum(X,Y)-140)/140,0,1)*{1-keep:.4f}")
+        # Soft color gates in full-resolution 10-bit YUV. Brightness-only
+        # selection is intentionally limited to highlights to protect midtones.
+        color_masks = {
+            "blue": "clip((cb(X,Y)-512)/48,0,1)*clip((556-cr(X,Y))/60,0,1)",
+            "red": "clip((cr(X,Y)-536)/64,0,1)*clip((544-cb(X,Y))/96,0,1)",
+            "yellow": "clip((500-cb(X,Y))/64,0,1)*clip((580-cr(X,Y))/96,0,1)*clip((cr(X,Y)-460)/48,0,1)",
+            "magenta": "clip((cb(X,Y)-528)/64,0,1)*clip((cr(X,Y)-536)/64,0,1)",
+            "all": "1",
+        }
+        brightness = "clip((lum(X,Y)-440)/260,0,1)" if self.settings.glow_color == "all" else "clip((lum(X,Y)-140)/140,0,1)"
+        glow = f"1023*{color_masks[self.settings.glow_color]}*{brightness}*{1-keep:.4f}"
         edge = "1023*clip(1-lum(X,Y)/120,0,1)"
         return ("scale=in_range=auto:out_range=tv,format=yuv444p10le,split=4[base][work][color][edges];"
                 f"[work]bilateral=sigmaS={spatial}:sigmaR={tonal}:planes=7,"
@@ -1364,6 +1374,7 @@ class VideoDenoisePipeline:
                    '-color_range', 'tv', '-movflags', '+faststart', str(output)]
         job = {'width': width, 'height': height, 'strength': self.settings.strength,
                'keep': self.settings.original_keep, 'banding': self.settings.deband,
+               'glow_color': self.settings.glow_color,
                'decode': decode, 'encode': encode}
         directory = USER_DATA_DIR / 'gpu_jobs'
         directory.mkdir(parents=True, exist_ok=True)

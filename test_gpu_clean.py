@@ -1,11 +1,22 @@
 """Run with precision/Scripts/python.exe after CUDA setup."""
 import unittest
 import torch
-from gpu_clean import clean
+from gpu_clean import clean, glow_color_mask
 
 
 @unittest.skipUnless(torch.cuda.is_available(), 'NVIDIA CUDA required')
 class GPUCleanupTests(unittest.TestCase):
+    def test_color_gates_match_requested_colors(self):
+        samples = {'blue': (.1,.7,.9), 'red': (.9,.3,.1), 'yellow': (.9,.8,.1),
+                   'magenta': (.8,.1,.9), 'all': (.8,.8,.8)}
+        neutral = torch.full((1,3,1,1), .5, device='cuda')
+        for name, rgb in samples.items():
+            with self.subTest(color=name):
+                image = torch.tensor(rgb, device='cuda').reshape(1,3,1,1)
+                self.assertGreater(glow_color_mask(image, name).item(), .5)
+                if name != 'all':
+                    self.assertEqual(glow_color_mask(neutral, name).item(), 0)
+
     def test_cyan_stripes_smoothed_while_thin_white_edge_is_retained(self):
         image = torch.zeros((1, 3, 128, 128), device='cuda')
         image[:, 0] = .2
