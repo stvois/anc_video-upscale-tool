@@ -70,7 +70,8 @@ CLEAN_FILTER_DEVICES = {"CPU (기존 방식)": "cpu", "NVIDIA GPU (CUDA)": "cuda
 GLOW_COLORS = {"청색·시안 (기존)": "blue", "적색·주황": "red", "황색·금색": "yellow",
                "보라·자홍": "magenta", "흰색·전체 (밝기 기준)": "all"}
 PREP_STRENGTHS = {"약하게 (분위기 우선)": "light", "보통 (비교 시작값)": "balanced", "강하게 (암부 더 올림)": "strong"}
-PREP_SATURATIONS = {"원본 채도 100%": 1.0, "채도 95%": .95, "채도 90%": .9}
+PREP_SATURATIONS = {"원본 채도 100%": 1.0, "채도 110%": 1.1, "채도 120%": 1.2,
+                    "채도 95%": .95, "채도 90%": .9}
 PREP_FORMATS = {"PNG 8비트 (생성 입력용)": ('png', False), "PNG 16비트 (보관용)": ('png', True),
                 "JPG": ('jpg', False), "WebP": ('webp', False)}
 OUTPUT_FORMATS = {

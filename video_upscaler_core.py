@@ -1910,8 +1910,8 @@ class ImagePreparationPipeline(ImageUpscalePipeline):
             raise PipelineError('생성용 이미지 보정은 원본 해상도로 실행해야 합니다.')
         if self.settings.prep_strength not in self.AMOUNTS:
             raise PipelineError('지원하지 않는 생성용 보정 강도입니다.')
-        if not .8 <= self.settings.prep_saturation <= 1.1:
-            raise PipelineError('생성용 채도는 80~110% 범위여야 합니다.')
+        if not .8 <= self.settings.prep_saturation <= 1.2:
+            raise PipelineError('생성용 채도는 80~120% 범위여야 합니다.')
         return super().validate()
 
     def _collect_inputs(self) -> list[Path]:
