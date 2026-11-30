@@ -363,16 +363,18 @@ class VideoUpscalerApp:
         extra.pack(fill=X, pady=5)
         self._option(extra, "원본 유지", self.clean_original, list(ORIGINAL_KEEP), menu_width=24)
         self._option(extra, "필터 처리 장치", self.clean_filter_device, list(CLEAN_FILTER_DEVICES), menu_width=24)
+        Label(options, text="속도 추천: 암부 단독 → CPU / 발광부·통합 → NVIDIA GPU  (이 PC 측정 기준, 영상 길이·설정에 따라 다름)",
+              fg="#2f5d80", anchor="w").pack(fill=X)
         Label(options, text="NVIDIA 필터: 암부·발광부·통합 지원 · 고정밀 CUDA 엔진 필요 · CPU와 결과 차이 있음", fg="#666666", anchor="w").pack(fill=X)
         checks = Frame(options)
         checks.pack(fill=X, pady=(7, 2))
-        Checkbutton(options, text="암부 얼룩 완화 (SDR 전용 / 어두운 영역만 처리 / 밝은 영역 보호)",
+        Checkbutton(options, text="암부 얼룩 완화 [CPU 추천] (SDR 전용 / 어두운 영역만 처리 / 밝은 영역 보호)",
                     variable=self.clean_shadow_only,
                     command=lambda: self._select_clean_mode("shadow")).pack(anchor="w", pady=3)
-        Checkbutton(options, text="발광부 갈라짐 완화 (SDR / 선택 색상 빛 번짐 / 윤곽 보호)",
+        Checkbutton(options, text="발광부 갈라짐 완화 [NVIDIA GPU 추천] (SDR / 선택 색상 빛 번짐 / 윤곽 보호)",
                     variable=self.clean_glow_only,
                     command=lambda: self._select_clean_mode("glow")).pack(anchor="w", pady=3)
-        Checkbutton(options, text="통합 완화 (암부 + 선택 색상 발광부 / 한 번만 인코딩)",
+        Checkbutton(options, text="통합 완화 [NVIDIA GPU 추천] (암부 + 선택 색상 발광부 / 한 번만 인코딩)",
                     variable=self.clean_combined,
                     command=lambda: self._select_clean_mode("combined")).pack(anchor="w", pady=3)
         color_row = Frame(options)
