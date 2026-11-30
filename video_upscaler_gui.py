@@ -54,7 +54,8 @@ CONTENT_MODES = {"실사 / 범용": "real", "애니메이션 / 일러스트": "a
 DENOISE_MODES = {"사용 안 함": "none", "약하게": "low", "보통": "medium", "강하게": "high"}
 BACKENDS = {"AI (Real-ESRGAN)": "ai", "일반 고품질 (Lanczos)": "lanczos"}
 VIDEO_BACKENDS = {**BACKENDS, "고정밀 AI (16비트 SDR)": "precision",
-                  "고정밀 AI 고속 (NVIDIA FP16)": "precision_fp16"}
+                  "고정밀 AI 고속 (NVIDIA FP16)": "precision_fp16",
+                  "고정밀 AI 스트리밍 고속 (PNG 없음)": "precision_stream"}
 PRECISION_DEVICES = {"자동 (NVIDIA 우선)": "auto", "NVIDIA GPU (CUDA)": "cuda", "CPU": "cpu"}
 ORIGINAL_KEEP = {"사용 안 함": 0, "원본 30%": 30, "원본 50%": 50, "원본 70% (형태 우선)": 70}
 IMAGE_DENOISE_DEVICES = {"NVIDIA GPU (Vulkan)": "nvidia", "CPU": "cpu"}
@@ -236,7 +237,7 @@ class VideoUpscalerApp:
         Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate).pack(side=LEFT)
         Label(bitrate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
         Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7).pack(side=LEFT)
-        Label(options, text="고속 FP16: NVIDIA 전용 · 16비트 캐시 유지(임시 용량 증가) · 출력 10비트 · 노이즈/RIFE 끔", fg="#666666", anchor="w").pack(fill=X)
+        Label(options, text="고속/스트리밍: NVIDIA FP16 · 출력 10비트 · 노이즈/RIFE 끔 · 스트리밍은 PNG/이어하기 캐시 없음", fg="#666666", anchor="w").pack(fill=X)
         detail_row = Frame(options)
         detail_row.pack(fill=X, pady=3)
         self._option(detail_row, "원본 보존", self.detail_preserve, list(DETAIL_PRESERVE), menu_width=28)
@@ -246,7 +247,8 @@ class VideoUpscalerApp:
         checks.pack(fill=X, pady=(6, 2))
         Checkbutton(checks, text="RIFE 프레임 보간 (FPS 2배)", variable=self.interpolation).pack(side=LEFT, padx=(0, 18))
         Checkbutton(checks, text="NVIDIA 하드웨어 인코딩", variable=self.hardware_encode).pack(side=LEFT, padx=(0, 18))
-        Checkbutton(checks, text="이어하기 캐시 보존", variable=self.keep_cache).pack(side=LEFT)
+        self.keep_cache_check = Checkbutton(checks, text="이어하기 캐시 보존", variable=self.keep_cache)
+        self.keep_cache_check.pack(side=LEFT)
 
     def _build_image_tab(self) -> None:
         files = LabelFrame(self.image_tab, text="이미지 파일 / 폴더", padx=10, pady=8)
@@ -483,7 +485,11 @@ class VideoUpscalerApp:
             self._set_default_output()
 
     def _on_backend_change(self, *_args) -> None:
-        if VIDEO_BACKENDS[self.backend.get()] == 'precision_fp16':
+        backend = VIDEO_BACKENDS[self.backend.get()]
+        self.keep_cache_check.config(state='disabled' if backend == 'precision_stream' else 'normal')
+        if backend == 'precision_stream':
+            self.keep_cache.set(False)
+        if backend in {'precision_fp16', 'precision_stream'}:
             self.precision_device.set('NVIDIA GPU (CUDA)')
             self.denoise.set('사용 안 함')
             self.interpolation.set(False)
@@ -1033,7 +1039,7 @@ class VideoUpscalerApp:
                 self._set_idle()
                 messagebox.showinfo("노이즈 제거 완료", f"클린 영상이 생성되었습니다.\n\n{payload}")
             elif event == "cancelled":
-                self.status_text.set("중지됨 — 다음 실행에서 이어할 수 있습니다")
+                self.status_text.set("중지됨 — 이어하기 가능 여부는 로그를 확인하세요")
                 self._append_log(str(payload))
                 self._set_idle()
             elif event == "error":
@@ -1054,7 +1060,7 @@ class VideoUpscalerApp:
 
     def _on_close(self) -> None:
         if self.worker and self.worker.is_alive():
-            if not messagebox.askyesno("작업 중", "현재 작업을 중지하고 종료할까요? 완료 프레임은 캐시에 남습니다."):
+            if not messagebox.askyesno("작업 중", "현재 작업을 중지하고 종료할까요? 스트리밍 모드는 이어하기 캐시가 없습니다."):
                 return
             self._stop()
         self.root.destroy()

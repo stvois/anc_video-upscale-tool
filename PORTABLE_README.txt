@@ -19,6 +19,7 @@ AI Video & Image Upscaler - Portable
 - 이 기능은 FFmpeg 기반이라 AI 엔진이나 Vulkan GPU 없이도 사용할 수 있습니다.
 
 포함 구성:
+- 고정밀 AI 스트리밍 고속: 같은 NVIDIA FP16 모델/10비트 출력, PNG 프레임 저장 없음. 이어하기 불가.
 - 고정밀 AI 고속(NVIDIA FP16): uint16 프레임/10비트 출력 유지, NVIDIA 전용. 임시 PNG 용량 증가, FP32와 결과 차이 가능.
 - ProRes 422 MOV: 업스케일/영상 노이즈 제거 출력에서 선택. 10비트 4:2:2, CPU 인코딩, 파일 용량 큼.
 - 필터 없는 변환: 영상 노이즈 제거의 '처리 안 함 (형식 변환만)' 선택.

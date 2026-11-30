@@ -400,12 +400,19 @@ class VideoUpscalePipeline:
         process = self.current_process
         if process and process.poll() is None:
             try:
-                process.terminate()
+                if self.settings.backend == 'precision_stream' and os.name == 'nt':
+                    subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                else:
+                    process.terminate()
             except OSError:
                 pass
 
     def _check_cancelled(self) -> None:
         if self.cancel_event.is_set():
+            if self.settings.backend == 'precision_stream':
+                raise PipelineCancelled('스트리밍 작업을 중지했습니다. 이어하기 캐시는 없습니다.')
             raise PipelineCancelled("사용자가 작업을 중지했습니다. 캐시는 유지됩니다.")
 
     def _run_process(
@@ -478,8 +485,8 @@ class VideoUpscalePipeline:
             raise PipelineError("원본 디테일 보존 비율은 0~100이어야 합니다.")
         if not self.ffmpeg or not self.ffprobe:
             raise PipelineError("FFmpeg/ffprobe를 찾지 못했습니다.")
-        if self.settings.backend in {"precision", "precision_fp16"}:
-            if self.settings.backend == 'precision_fp16' and self.settings.precision_device == 'cpu':
+        if self.settings.backend in {"precision", "precision_fp16", "precision_stream"}:
+            if self.settings.backend in {'precision_fp16', 'precision_stream'} and self.settings.precision_device == 'cpu':
                 raise PipelineError('고속 FP16 모드는 NVIDIA GPU 전용입니다. 고정밀 장치를 NVIDIA GPU로 선택하세요.')
             if not (USER_DATA_DIR / "precision/Scripts/python.exe").is_file():
                 raise PipelineError("고정밀 엔진이 없습니다. '고정밀 엔진 설치'를 먼저 실행하세요. Python 3.10이 필요합니다.")
@@ -506,12 +513,15 @@ class VideoUpscalePipeline:
         self.validate()
         self.progress(0.01, "영상 정보 분석")
         self.info = probe_video(self.settings.input_path, self.ffprobe)
-        self._write_manifest()
         self.log(
             f"입력: {self.info.width}x{self.info.height}, {self.info.fps:.3f}fps, "
             f"{format_duration(self.info.duration)}, 약 {self.info.frame_count:,}프레임"
         )
         self.log(f"예상 출력: {self.info.width * self.settings.scale}x{self.info.height * self.settings.scale}")
+
+        if self.settings.backend == 'precision_stream':
+            return self._run_streaming()
+        self._write_manifest()
 
         self._extract_frames()
         self._upscale_frames()
@@ -527,6 +537,87 @@ class VideoUpscalePipeline:
         if not self.settings.keep_cache:
             shutil.rmtree(self.cache_dir, ignore_errors=True)
             self.log("임시 캐시를 정리했습니다.")
+        return output
+
+    def _run_streaming(self) -> Path:
+        assert self.info is not None
+        source, output = self.settings.input_path, Path(self.settings.output_path).resolve()
+        data = json.loads(subprocess.check_output([
+            self.ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+            'stream=avg_frame_rate,r_frame_rate', '-of', 'json', source,
+        ], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0))['streams'][0]
+        average, rate = _rate_to_float(data.get('avg_frame_rate')), _rate_to_float(data.get('r_frame_rate'))
+        if abs(average-rate) > .01:
+            raise PipelineError('스트리밍 모드는 고정 FPS 전용입니다. 가변 FPS는 기존 고정밀 모드를 사용하세요.')
+        partial = output.with_name(f'{output.stem}.{uuid.uuid4().hex}.partial{output.suffix}')
+        width, height, fps = self.info.width, self.info.height, self.info.fps
+        decode = [self.ffmpeg, '-v', 'error', '-i', source, '-map', '0:v:0',
+                  '-fps_mode', 'passthrough', '-pix_fmt', 'bgr48le', '-f', 'rawvideo', 'pipe:1']
+        encode = [self.ffmpeg, '-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'bgr48le',
+                  '-video_size', f'{width*self.settings.scale}x{height*self.settings.scale}',
+                  '-framerate', f'{fps:.8f}', '-i', 'pipe:0', '-i', source,
+                  '-map', '0:v:0', '-map', '1:a?']
+        if output.suffix.lower() == '.mkv':
+            encode += ['-map', '1:s?', '-c:a', 'copy', '-c:s', 'copy']
+        else:
+            subtitles = [s for s in self.info.subtitle_streams if s.get('codec_name') in TEXT_SUBTITLE_CODECS]
+            for stream in subtitles:
+                encode += ['-map', f"1:{stream['index']}"]
+            if len(subtitles) < len(self.info.subtitle_streams):
+                self.log('주의: 출력 용기와 호환되지 않는 이미지 자막은 제외됩니다.')
+            if subtitles:
+                encode += ['-c:s', 'mov_text']
+            encode += ['-c:a', 'pcm_s24le'] if self.settings.codec == 'prores422' else ['-c:a', 'aac', '-b:a', '320k']
+        encode += ['-vf', 'scale=out_color_matrix=bt709:out_range=tv'] + self._encoder_args()
+        encode += ['-map_metadata', '1', '-map_chapters', '1', '-colorspace', 'bt709',
+                   '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
+        if output.suffix.lower() != '.mkv':
+            encode += ['-movflags', '+faststart']
+        encode += [str(partial)]
+        model = 'realesr-animevideov3' if self.settings.content_mode == 'anime' else 'RealESRGAN_x4plus'
+        job = {'width': width, 'height': height, 'scale': self.settings.scale,
+               'preserve': self.settings.detail_preserve,
+               'model': str(USER_DATA_DIR/'precision/models'/f'{model}.pth'),
+               'decode': decode, 'encode': encode}
+        directory = USER_DATA_DIR/'stream_jobs'
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory/f'{uuid.uuid4().hex}.json'
+        self.log('스트리밍 FP16: 같은 모델/원본 혼합, PNG 프레임 저장 없음, 중단 후 이어하기 불가')
+        def update(line):
+            if line.startswith('STREAM_FRAME='):
+                frame = int(line.split('=', 1)[1])
+                self.progress(min(.99, frame/max(1, self.info.frame_count)), f'스트리밍 AI {frame}/{self.info.frame_count}')
+            else:
+                self.log(line)
+        try:
+            path.write_text(json.dumps(job), encoding='utf-8')
+            self._run_process([str(USER_DATA_DIR/'precision/Scripts/python.exe'),
+                               str(RESOURCE_DIR/'precision_stream.py'), str(path)], line_callback=update)
+            if not partial.is_file() or not partial.stat().st_size:
+                raise PipelineError('스트리밍 출력이 생성되지 않았습니다.')
+            if self.settings.preserve_bitrate:
+                VideoDenoisePipeline(VideoDenoiseSettings(source, str(partial),
+                    codec='prores422' if self.settings.codec == 'prores422' else 'h265',
+                    preserve_bitrate=True, minimum_mbps=self.settings.minimum_mbps), log=self.log)._verify_bitrate(partial)
+            result = probe_video(str(partial), self.ffprobe)
+            if abs(result.frame_count-self.info.frame_count) > 1:
+                raise PipelineError('스트리밍 출력 프레임 수가 원본과 다릅니다.')
+            os.replace(partial, output)
+        finally:
+            for temp in (path, partial):
+                # Windows may release the killed encoder's handle after the
+                # Python parent exits. Do not mask cancellation with WinError32.
+                for attempt in range(50):
+                    try:
+                        temp.unlink(missing_ok=True)
+                        break
+                    except PermissionError:
+                        if attempt == 49:
+                            self.log(f'임시 파일 잠금이 남아 있습니다: {temp}')
+                        else:
+                            time.sleep(.1)
+        self.progress(1, '완료')
+        self.log(f'완료: {output}')
         return output
 
     def _preserve_details(self) -> Path:
@@ -899,7 +990,8 @@ class VideoUpscalePipeline:
                 command.extend(["-c:s", "mov_text"])
         command.extend(self._encoder_args())
         if self.settings.backend in {"precision", "precision_fp16"}:
-            command.extend(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"])
+            command.extend(["-vf", "scale=out_color_matrix=bt709:out_range=tv",
+                            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"])
         if self.settings.codec not in {"h265_10", "prores422"}:
             command.extend(["-pix_fmt", "yuv420p"])
         command.extend(["-map_metadata", "1", "-map_chapters", "1"])
