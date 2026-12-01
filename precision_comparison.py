@@ -15,10 +15,11 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from tkinter import StringVar, ttk, filedialog, messagebox
 
 from comparison_viewer import ComparisonWindow, MODES, HIDDEN, common_range
-from video_upscaler_core import APP_DIR, USER_DATA_DIR, PipelineError
+from video_upscaler_core import APP_DIR, RESOURCE_DIR, USER_DATA_DIR, PipelineError
 
 
 def find_mpv():
@@ -42,6 +43,38 @@ def aspect_ratio(text):
     elif len(values)!=1: raise ValueError('비율은 16:9 또는 2.35처럼 입력하세요.')
     if not .05 <= value <= 20: raise ValueError('화면 비율은 0.05~20 범위여야 합니다.')
     return value
+
+
+def divider_geometry(mode, dimensions, position):
+    if mode not in ('wipe','horizontal'): return None
+    w,h=dimensions.get('w',0),dimensions.get('h',0)
+    if w<=0 or h<=0: return None
+    left,top=dimensions.get('ml',0),dimensions.get('mt',0)
+    right,bottom=w-dimensions.get('mr',0),h-dimensions.get('mb',0)
+    p=max(0,min(1,position))
+    axis=left+(right-left)*p if mode=='wipe' else top+(bottom-top)*p
+    if mode=='wipe': return axis,max(0,top),min(h,bottom),w,h
+    return axis,max(0,left),min(w,right),w,h
+
+
+def divider_ass(mode,dimensions,position):
+    geometry=divider_geometry(mode,dimensions,position)
+    if geometry is None: return ''
+    axis,start,end,w,h=geometry
+    limit=w if mode=='wipe' else h
+    if axis<0 or axis>limit or end<=start: return ''
+    axis=max(2,min(limit-2,axis))
+    if mode=='wipe':
+        x,y=axis,(start+end)/2
+        line=[(axis-1,start),(axis+1,start),(axis+1,end),(axis-1,end)]
+    else:
+        x,y=(start+end)/2,axis
+        line=[(start,axis-1),(end,axis-1),(end,axis+1),(start,axis+1)]
+    diamond=[(x,y-13),(x+13,y),(x,y+13),(x-13,y)]
+    def polygon(points):
+        return 'm '+' l '.join(f'{px:.2f} {py:.2f}' for px,py in points)
+    style=r'{\an7\pos(0,0)\bord1.5\shad0\1c&H40CFFF&\3c&H000000&\p1}'
+    return style+polygon(line)+r'{\p0}'+'\n'+style+polygon(diamond)+r'{\p0}'
 
 
 def filter_graph(mode, width, height, position=.5, offset=0, alpha=False):
@@ -86,13 +119,14 @@ class NativePlayer:
         self.log.parent.mkdir(parents=True,exist_ok=True)
         self.pipe_name=r'\\.\pipe\VideoCompare_'+uuid.uuid4().hex
         command=[find_mpv(),'--no-config','--terminal=no','--osc=no','--input-default-bindings=no',
-            '--input-vo-keyboard=no','--input-cursor=no','--keep-open=always','--pause=yes',
+            '--input-vo-keyboard=no','--input-cursor=yes','--cursor-autohide=no','--keep-open=always','--pause=yes',
             '--vo=gpu','--gpu-api=d3d11','--gpu-context=d3d11','--d3d11-output-format=rgb10_a2',
             '--fbo-format=rgba16hf',
             '--hwdec=auto-copy','--dither-depth=10','--deband=no','--interpolation=no',
             '--audio=no','--sub=no','--keepaspect=yes','--keepaspect-window=no',
             '--background=color','--background-color=#FFFFFF',
             '--image-display-duration=inf','--screenshot-high-bit-depth=yes','--screenshot-format=png',
+            f'--script={RESOURCE_DIR / "comparison_pointer.lua"}',
             f'--wid={hwnd}',f'--input-ipc-server={self.pipe_name}',f'--log-file={self.log}',
             '--msg-level=all=v',f'--external-file={b}',f'--lavfi-complex={graph}',a]
         self.process=subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=HIDDEN)
@@ -130,7 +164,7 @@ class NativePlayer:
                             response=writer.readline()
                             if not response: return
                             message=json.loads(response)
-                            self.events.put(('message',message))
+                            if message.get('event')!='client-message': self.events.put(('message',message))
                             if message.get('request_id')==command['request_id']: break
                 except OSError:
                     pass
@@ -150,7 +184,7 @@ class NativePlayer:
 
     def command(self,*args,request=None):
         if self.closed.is_set(): return
-        item={'command':list(args)}
+        item={'command':args[0] if len(args)==1 and isinstance(args[0],dict) else list(args)}
         if request is not None: item['request_id']=request
         self.commands.put(item)
 
@@ -181,6 +215,8 @@ class PrecisionComparisonWindow(ComparisonWindow):
         self.notice_until=0
         self.osd={}
         self.static_blink_state=None
+        self.divider_drag=False
+        self.divider_overlay_key=None
         self.scale_percent=StringVar(master=parent,value='100.00')
         self.split_percent=StringVar(master=parent,value='50.00')
         self.aspect=StringVar(master=parent,value='원본')
@@ -283,8 +319,9 @@ class PrecisionComparisonWindow(ComparisonWindow):
         if self.closed or not self.loaded: return
         self.position_label.configure(text=f'{self.position.get():.3f}%')
         self.split_percent.set(f'{self.position.get():.6f}'.rstrip('0').rstrip('.'))
-        if self.rebuild_id: self.window.after_cancel(self.rebuild_id)
-        self.rebuild_id=self.window.after(120,self._rebuild)
+        self._update_divider()
+        if self.rebuild_id is None:
+            self.rebuild_id=self.window.after(120,self._rebuild)
 
     def _rebuild(self):
         self.rebuild_id=None
@@ -344,21 +381,38 @@ class PrecisionComparisonWindow(ComparisonWindow):
 
     def _press(self,event):
         self.drag_origin=(event.x,event.y,float(self.pan_x.get()),float(self.pan_y.get()))
-        if self.zoom.get()=='화면 맞춤': self._drag(event)
+        mode=MODES[self.mode.get()]
+        geometry=divider_geometry(mode,self.osd,self.position.get()/100)
+        near=geometry is not None and abs((event.x if mode=='wipe' else event.y)-geometry[0])<=16
+        self.divider_drag=geometry is not None and (self.zoom.get()=='화면 맞춤' or near)
+        if self.divider_drag: self._drag(event)
 
     def _drag(self,event):
         if not self.native: return
-        if self.zoom.get()!='화면 맞춤':
-            x,y,px,py=self.drag_origin
-            self.pan_x.set(f'{px+(event.x-x)/max(1,self.canvas.winfo_width()):.4f}')
-            self.pan_y.set(f'{py+(event.y-y)/max(1,self.canvas.winfo_height()):.4f}')
-            self.apply_view()
-        elif MODES[self.mode.get()] in ('wipe','horizontal'):
+        if self.divider_drag:
             ml=self.osd.get('ml',0); mt=self.osd.get('mt',0)
             w=self.osd.get('w',self.canvas.winfo_width())-ml-self.osd.get('mr',0)
             h=self.osd.get('h',self.canvas.winfo_height())-mt-self.osd.get('mb',0)
             p=(event.x-ml)/max(1,w) if MODES[self.mode.get()]=='wipe' else (event.y-mt)/max(1,h)
             self.position.set(max(0,min(100,p*100))); self.render()
+        elif self.zoom.get()!='화면 맞춤' and hasattr(self,'drag_origin'):
+            x,y,px,py=self.drag_origin
+            self.pan_x.set(f'{px+(event.x-x)/max(1,self.canvas.winfo_width()):.4f}')
+            self.pan_y.set(f'{py+(event.y-y)/max(1,self.canvas.winfo_height()):.4f}')
+            self.apply_view()
+
+    def _update_divider(self):
+        if not self.native_ready: return
+        mode=MODES[self.mode.get()]
+        key=(mode,self.position.get(),tuple(self.osd.get(k,0) for k in ('w','h','ml','mr','mt','mb')))
+        if key==self.divider_overlay_key: return
+        self.divider_overlay_key=key
+        data=divider_ass(mode,self.osd,self.position.get()/100)
+        if data:
+            self.native.command({'name':'osd-overlay','id':777,'format':'ass-events','data':data,
+                                 'res_x':int(self.osd['w']),'res_y':int(self.osd['h']),'z':50})
+        else:
+            self.native.command({'name':'osd-overlay','id':777,'format':'none','data':''})
 
     def _tick(self):
         if self.closed: return
@@ -371,6 +425,15 @@ class PrecisionComparisonWindow(ComparisonWindow):
                 self.native.command('set_property','pause',not self.playing)
                 self.apply_view()
             elif event=='message':
+                if payload.get('event')=='client-message':
+                    args=payload.get('args',[])
+                    if len(args)==4 and args[0]=='comparison-pointer':
+                        try:
+                            pointer=SimpleNamespace(x=float(args[2]),y=float(args[3]))
+                            if args[1]=='down': self._press(pointer)
+                            elif args[1]=='move': self._drag(pointer)
+                            elif args[1]=='up': self.divider_drag=False
+                        except ValueError: pass
                 if 'request_id' in payload:
                     self.responses[payload['request_id']]=payload
                     if len(self.responses)>64: self.responses.pop(next(iter(self.responses)))
@@ -395,6 +458,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
                 self.status.set('GPU 비교 플레이어 종료: '+str(payload))
                 if event=='error': messagebox.showerror('GPU 비교 오류',payload,parent=self.window)
         if self.native_ready:
+            self._update_divider()
             if MODES[self.mode.get()]=='blink':
                 state=(self.playing,None if self.playing else int(time.monotonic()*2)%2)
                 if self.static_blink_state!=state:

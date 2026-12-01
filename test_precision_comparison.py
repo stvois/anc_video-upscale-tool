@@ -8,13 +8,22 @@ import unittest
 from pathlib import Path
 from tkinter import Tk
 from unittest.mock import patch
+from PIL import Image
 from precision_comparison import (PrecisionComparisonWindow, aspect_ratio, filter_graph,
-                                  find_mpv, number)
+                                  find_mpv, number, divider_ass, divider_geometry)
 from comparison_viewer import MODES
 from video_upscaler_core import find_ffmpeg, probe_image
 
 
 class PrecisionMathTests(unittest.TestCase):
+    def test_divider_tracks_video_bounds_and_mode(self):
+        dimensions={'w':1000,'h':800,'ml':0,'mr':0,'mt':100,'mb':100}
+        self.assertEqual(divider_geometry('wipe',dimensions,.5),(500,100,700,1000,800))
+        self.assertEqual(divider_geometry('horizontal',dimensions,.25),(250,0,1000,1000,800))
+        self.assertIn(r'\p1',divider_ass('wipe',dimensions,.5))
+        self.assertEqual(divider_ass('side',dimensions,.5),'')
+        self.assertEqual(divider_ass('wipe',{},.5),'')
+
     def test_precise_controls_and_no_8bit_filter(self):
         self.assertIsNone(aspect_ratio('원본'))
         self.assertAlmostEqual(aspect_ratio('2.35'),2.35)
@@ -77,6 +86,29 @@ class NativeTests(unittest.TestCase):
                     raw=subprocess.check_output([find_ffmpeg(),'-v','error','-i',str(target),'-f','rawvideo','-pix_fmt','rgb48le','-'])
                     values=array.array('H'); values.frombytes(raw)
                     self.assertGreater(len(set(values[::3])),256)
+                    self.assertTrue(all(abs(values[i]-values[i+1])<=1 and abs(values[i]-values[i+2])<=1
+                                        for i in range(0,len(values),3)), 'Guide must not be burned into precision PNG')
+                    dimensions=viewer.osd
+                    x=int(dimensions['ml']+(dimensions['w']-dimensions['ml']-dimensions['mr'])*.25)
+                    y=int(dimensions['h']/2)
+                    viewer.native.command('mouse',x,y,0,'single')
+                    pump(lambda:abs(viewer.position.get()-25)<1)
+                    viewer.native.command('keydown','MBTN_LEFT')
+                    pump(lambda:viewer.divider_drag)
+                    x=int(dimensions['ml']+(dimensions['w']-dimensions['ml']-dimensions['mr'])*.75)
+                    viewer.native.command('mouse',x,y)
+                    pump(lambda:abs(viewer.position.get()-75)<1)
+                    pump(lambda:viewer.last_graph==viewer.graph() and viewer.rebuild_id is None)
+                    viewer.native.command('keyup','MBTN_LEFT')
+                    pump(lambda:not viewer.divider_drag)
+                    overlay=folder/'window.png'
+                    viewer.native.command('screenshot-to-file',str(overlay),'window',request=931)
+                    pump(lambda:overlay.exists() and overlay.stat().st_size>0)
+                    with Image.open(overlay) as image:
+                        pixels=image.convert('RGB').tobytes()
+                    yellow=sum(1 for i in range(0,len(pixels),3)
+                               if pixels[i]>150 and pixels[i+1]>100 and pixels[i+2]<120 and pixels[i]>pixels[i+2]+50)
+                    self.assertGreater(yellow,20,'GPU divider/handle must be visibly rendered')
                     for name in MODES:
                         viewer.mode.set(name); viewer.render()
                         pump(lambda:viewer.rebuild_id is None and viewer.native.commands.empty())
