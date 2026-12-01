@@ -42,6 +42,8 @@ class Media:
     codec: str
     sample_aspect: float = 1.
     bit_depth: int = 8
+    time_base: float = 0.
+    frame_count: int = 0
 
     @classmethod
     def probe(cls, path: str) -> 'Media':
@@ -67,6 +69,7 @@ class Media:
             fps = float(Fraction(stream.get('avg_frame_rate') or '0'))
         except (ValueError, ZeroDivisionError):
             fps = 0
+        if not math.isfinite(fps) or fps<=0:fps=24
         width, height = int(stream['width']), int(stream['height'])
         try:
             sar=float(Fraction(str(stream.get('sample_aspect_ratio') or '1:1').replace(':','/')))
@@ -84,8 +87,24 @@ class Media:
             match=re.search(r'(?:p|gbrap?)(9|10|12|14|16)(?:le|be)?$',fmt)
             bits=int(match.group(1)) if match else 16 if fmt.startswith(('rgb48','rgba64','bgra64','gray16','ya16')) else 10 if fmt.startswith('p010') else 8
         alpha = (fmt.startswith(('rgba', 'bgra', 'argb', 'abgr', 'gbrap', 'yuva', 'ya')) or fmt == 'pal8')
+        try: time_base=float(Fraction(stream.get('time_base') or '0'))
+        except (ValueError,ZeroDivisionError): time_base=0.
+        if not math.isfinite(time_base) or time_base<=0:time_base=0.
+        try: frame_count=int(stream.get('nb_frames') or 0)
+        except ValueError: frame_count=0
         return cls(str(Path(path).resolve()), width, height, duration, fps or 24,
-                   image, alpha, fmt, str(stream.get('codec_name', 'unknown')),sar,bits)
+                   image, alpha, fmt, str(stream.get('codec_name', 'unknown')),sar,bits,time_base,frame_count)
+
+
+def frame_time(media: Media,index: int) -> float:
+    value=index/media.fps
+    if media.time_base>0:
+        value=math.floor(value/media.time_base+.5+1e-7)*media.time_base
+    return value
+
+
+def frame_reference(a,b,offset):
+    return (a,0.) if a.fps>=b.fps else (b,-offset)
 
 
 def common_range(a: Media, b: Media, offset: float) -> tuple[float, float]:
@@ -99,8 +118,51 @@ def common_range(a: Media, b: Media, offset: float) -> tuple[float, float]:
     if limit <= start:
         raise PipelineError('두 영상에 겹치는 시간 구간이 없습니다. 결과 시차를 확인하세요.')
     # Seeking between the final frame timestamp and EOF yields no frame.
-    end = max(start, min(a.duration-1/a.fps, b.duration-offset-1/b.fps))
+    def last_frame(media):
+        if media.time_base<=0 and not media.frame_count:return media.duration-1/media.fps
+        count=media.frame_count or max(1,round(media.duration*media.fps))
+        return min(media.duration-1e-9,frame_time(media,count-1))
+    end = max(start, min(last_frame(a),last_frame(b)-offset))
     return start, end
+
+
+def parse_time(text: str) -> float:
+    """Seconds, MM:SS.fraction or HH:MM:SS.fraction; no negative times."""
+    parts=text.strip().split(':')
+    if not 1<=len(parts)<=3: raise ValueError('초 또는 HH:MM:SS 형식으로 입력하세요.')
+    try: values=[float(p) for p in parts]
+    except ValueError: raise ValueError('초 또는 HH:MM:SS 형식의 시각을 입력하세요.') from None
+    if any(not math.isfinite(v) or v<0 for v in values):
+        raise ValueError('0 이상의 유효한 시각을 입력하세요.')
+    if len(values)>1:
+        if any(not p.isdigit() for p in parts[:-1]) or values[-1]>=60:
+            raise ValueError('분/시간은 정수, 초는 0~60 미만이어야 합니다.')
+        if len(values)==3 and values[1]>=60: raise ValueError('분은 0~60 미만이어야 합니다.')
+    result=0.
+    for value in values: result=result*60+value
+    return result
+
+
+def clip_bounds(a: Media,b: Media,offset: float,selection=None):
+    """Seekable IN/last-frame and exclusive OUT in the original A timeline."""
+    start,last=common_range(a,b,offset)
+    if a.image: return start,last,0.
+    limit=min(a.duration,b.duration-offset)
+    if selection is None: return start,last,limit
+    first,out=selection
+    if not all(math.isfinite(v) for v in (first,out)) or first>=out:
+        raise PipelineError('OUT은 IN보다 뒤의 시각이어야 합니다.')
+    if first<start-1e-6 or out>limit+1e-6:
+        raise PipelineError(f'비교 가능한 원본 A 구간 {start:.6f}~{limit:.6f}초 안에서 지정하세요. B 시차도 확인하세요.')
+    out=min(out,limit); first=max(first,start)
+    reference,shift=frame_reference(a,b,offset)
+    index=math.ceil((out-shift)*reference.fps-1e-6)-1
+    candidate=frame_time(reference,index)+shift
+    while candidate>=out-1e-9:
+        index-=1;candidate=frame_time(reference,index)+shift
+    last=min(last,candidate)
+    if last<first-1e-6: raise PipelineError('구간에 최소 한 프레임이 포함되어야 합니다.')
+    return first,max(first,last),out
 
 
 def preview_size(media: Media, native: bool) -> tuple[int, int]:
@@ -235,10 +297,18 @@ class ComparisonWindow:
         self.pending_render = None
         self.current = 0.
         self.active_offset = 0.
+        self.clip_enabled=tk.BooleanVar(value=False)
+        self.clip_loop=tk.BooleanVar(value=True)
+        self.clip_in=tk.StringVar(value='0')
+        self.clip_out=tk.StringVar(value='0')
+        self.clip_summary=tk.StringVar(value='영상을 불러오면 비교 구간을 지정할 수 있습니다.')
+        self._clip_range=None
         self._build()
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.window.bind('<F11>', self._fullscreen)
         self.window.bind('<Escape>', lambda _e: self.window.attributes('-fullscreen', False))
+        for key,which in (('i','in'),('I','in'),('o','out'),('O','out')):
+            self.window.bind('<KeyPress-'+key+'>',lambda event,w=which:self._clip_hotkey(event,w))
         def load():
             try:
                 a, b = Media.probe(original), Media.probe(result)
@@ -287,6 +357,24 @@ class ComparisonWindow:
         ttk.Label(transport,text='결과 B 시차(초)').pack(side='left',padx=(12,3))
         self.offset_entry=ttk.Entry(transport,textvariable=self.offset,width=8); self.offset_entry.pack(side='left')
         self.offset_entry.bind('<Return>',lambda _e:self.seek())
+        clip=ttk.LabelFrame(outer,text='비교 구간 · A 원본 시각',padding=5); clip.pack(fill='x',pady=(0,4))
+        row=ttk.Frame(clip); row.pack(fill='x')
+        self.clip_controls=[]
+        for title,variable,which in (('IN',self.clip_in,'in'),('OUT',self.clip_out,'out')):
+            ttk.Label(row,text=title).pack(side='left',padx=(5,3))
+            entry=ttk.Entry(row,textvariable=variable,width=15); entry.pack(side='left')
+            entry.bind('<Return>',lambda _e:self.apply_clip())
+            button=ttk.Button(row,text='현재 → '+title+(' (I)' if which=='in' else ' (O)'),command=lambda w=which:self.mark_clip(w)); button.pack(side='left',padx=4)
+            self.clip_controls.extend((entry,button))
+        for title,callback in (('구간 적용',self.apply_clip),('전체 구간',self.clear_clip)):
+            button=ttk.Button(row,text=title,command=callback);button.pack(side='left',padx=3);self.clip_controls.append(button)
+        options=ttk.Frame(clip);options.pack(fill='x',pady=(3,0))
+        for title,variable,callback in (('구간 제한',self.clip_enabled,self.toggle_clip),('구간 반복',self.clip_loop,self.change_clip_loop)):
+            check=ttk.Checkbutton(options,text=title,variable=variable,command=callback)
+            check.pack(side='left',padx=4);self.clip_controls.append(check)
+        ttk.Label(options,textvariable=self.clip_summary).pack(side='left',padx=8)
+        ttk.Label(clip,text='초 또는 HH:MM:SS.mmm · IN 포함 / OUT 미포함 · 현재→OUT은 현재 프레임 끝으로 지정',foreground='#666666').pack(anchor='w',pady=(2,0))
+        for control in self.clip_controls:control.configure(state='disabled')
         self.time_scale = ttk.Scale(outer, from_=0, to=1, variable=self.timeline)
         self.time_scale.pack(fill='x')
         self.time_scale.bind('<ButtonRelease-1>',lambda _e:self.start(self.timeline.get(),False))
@@ -352,6 +440,86 @@ class ComparisonWindow:
             messagebox.showerror('시각 오류','유효한 초 단위 숫자를 입력하세요.',parent=self.window); return
         self.start(position,False)
 
+    def _clip_defaults(self):
+        if self.a.image:
+            self.clip_summary.set('이미지는 구간 설정을 사용하지 않습니다.')
+            for control in self.clip_controls: control.configure(state='disabled')
+            return
+        first,last,out=clip_bounds(self.a,self.b,self.active_offset)
+        for control in self.clip_controls:control.configure(state='normal')
+        self.clip_in.set(self._time_text(first));self.clip_out.set(self._time_text(out))
+        self.clip_summary.set(f'전체 {first:.3f}~{out:.3f}초')
+
+    @staticmethod
+    def _time_text(value):
+        return f'{value:.9f}'.rstrip('0').rstrip('.') or '0'
+
+    def _snap_mark(self,value):
+        reference,shift=frame_reference(self.a,self.b,self.active_offset)
+        index=round((value-shift)*reference.fps)
+        nominal=index/reference.fps+shift
+        tolerance=max(1e-5,reference.time_base*.51)
+        return frame_time(reference,index)+shift if abs(value-nominal)<=tolerance else value
+
+    def comparison_bounds(self,offset):
+        return clip_bounds(self.a,self.b,offset,self._clip_range)
+
+    def _clip_description(self):
+        if self._clip_range is None:return '전체 구간'
+        first,out=self._clip_range
+        return f'IN {first:.3f} / OUT {out:.3f}초'+(' · 반복' if self.clip_loop.get() else ' · OUT에서 정지')
+
+    def apply_clip(self):
+        if not self.loaded or self.a.image:return
+        previous=self._clip_range
+        try:
+            first=self._snap_mark(parse_time(self.clip_in.get()))
+            out=self._snap_mark(parse_time(self.clip_out.get()))
+            first,last,out=clip_bounds(self.a,self.b,self.active_offset,(first,out))
+        except (ValueError,PipelineError) as exc:
+            self.clip_enabled.set(previous is not None)
+            messagebox.showerror('인·아웃 구간 오류',str(exc),parent=self.window);return
+        self._clip_range=(first,out);self.clip_enabled.set(True)
+        self.clip_in.set(self._time_text(first));self.clip_out.set(self._time_text(out))
+        self.clip_summary.set(self._clip_description())
+        self.start(self.current,self.playing,offset_override=self.active_offset)
+
+    def mark_clip(self,which,timestamp=None):
+        if not self.loaded or self.a.image:return
+        value=self._snap_mark(self.current if timestamp is None else timestamp)
+        if which=='out':
+            reference,shift=frame_reference(self.a,self.b,self.active_offset)
+            index=round((value-shift)*reference.fps)
+            boundary=frame_time(reference,index)+shift
+            if abs(value-boundary)<=max(1e-5,reference.time_base*.51):
+                value=frame_time(reference,index+1)+shift
+            else:value+=1/reference.fps
+            value=min(value,min(self.a.duration,self.b.duration-self.active_offset))
+        (self.clip_in if which=='in' else self.clip_out).set(self._time_text(value))
+        self.apply_clip()
+
+    def _clip_hotkey(self,event,which):
+        if event.widget.winfo_class() in ('Entry','TEntry','Text','TCombobox','Spinbox','TSpinbox','Menu'):
+            return
+        self.mark_clip(which)
+        return 'break'
+
+    def clear_clip(self):
+        if not self.loaded or self.a.image:return
+        self._clip_range=None;self.clip_enabled.set(False);self._clip_defaults()
+        self.start(self.current,self.playing,offset_override=self.active_offset)
+
+    def toggle_clip(self):
+        if self.clip_enabled.get():self.apply_clip()
+        else:
+            self._clip_range=None;self.clip_summary.set('전체 구간')
+            self.start(self.current,self.playing,offset_override=self.active_offset)
+
+    def change_clip_loop(self):
+        if self._clip_range is not None:
+            self.clip_summary.set(self._clip_description())
+            self.start(self.current,self.playing,offset_override=self.active_offset)
+
     def step(self, direction):
         if self.loaded:
             self.start(self.current+direction/self.a.fps,False)
@@ -367,18 +535,20 @@ class ComparisonWindow:
         else:
             self.start(self.start_time if self.current>=self.end_time-.01 else self.current,True)
 
-    def start(self, seconds, play=False):
+    def start(self, seconds, play=False,offset_override=None):
         if not self.loaded or self.closed:
             return
         try:
-            offset=float(self.offset.get())
-            start,end=common_range(self.a,self.b,offset)
+            offset=float(self.offset.get()) if offset_override is None else offset_override
+            start,end,_=self.comparison_bounds(offset)
         except (ValueError,PipelineError) as exc:
             messagebox.showerror('시차 오류',str(exc),parent=self.window); return
         self.start_time,self.end_time=start,end
         self.time_scale.configure(from_=start,to=max(start+.001,end))
         seconds=max(start,min(end,seconds))
+        offset_changed=offset!=self.active_offset
         self.active_offset=offset
+        if offset_changed and self._clip_range is None:self._clip_defaults()
         self.playing=bool(play and not self.a.image)
         self.play_button.configure(text='일시정지' if self.playing else '재생')
         if self.session: self.session.cancel()
@@ -427,6 +597,7 @@ class ComparisonWindow:
                 if self.a.image:
                     for control in (self.prev_button,self.next_button,self.play_button,self.seek_button,
                                     self.seek_entry,self.offset_entry,self.time_scale): control.configure(state='disabled')
+                self._clip_defaults()
                 self.start(0)
             elif event=='load_error':
                 self.status.set('파일을 읽지 못했습니다.')
@@ -438,7 +609,11 @@ class ComparisonWindow:
                                 if not self.a.image else '이미지 비교 · 원본 크기는 유지되며 비교 화면에서만 크기를 맞춥니다.')
                 changed=True
             elif event=='ended' and payload==self.version:
+                was_playing=self.playing
                 self.playing=False; self.play_button.configure(text='재생')
+                if was_playing and self._clip_range is not None:
+                    if self.clip_loop.get():self.start(self.start_time,True)
+                    elif self.current<self.end_time-1e-6:self.start(self.end_time,False)
             elif event=='error' and payload[0]==self.version:
                 self.playing=False; self.play_button.configure(text='재생'); self.status.set('프레임 읽기 실패')
                 messagebox.showerror('비교 오류',payload[1],parent=self.window)

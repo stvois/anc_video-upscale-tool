@@ -9,6 +9,23 @@ local dimensions = {}
 local guide = mp.create_osd_overlay('ass-events')
 local last_update = 0
 
+for _, key in ipairs({'i','I'}) do
+    mp.add_forced_key_binding(key,'comparison-in-'..key,function()
+        mp.commandv('script-message','comparison-mark','in',tostring(mp.get_property_number('time-pos',0)))
+    end)
+end
+for _, key in ipairs({'o','O'}) do
+    mp.add_forced_key_binding(key,'comparison-out-'..key,function()
+        mp.commandv('script-message','comparison-mark','out',tostring(mp.get_property_number('time-pos',0)))
+    end)
+end
+mp.add_forced_key_binding('F11','comparison-fullscreen',function()
+    mp.commandv('script-message','comparison-key','fullscreen')
+end)
+mp.add_forced_key_binding('ESC','comparison-escape',function()
+    mp.commandv('script-message','comparison-key','escape')
+end)
+
 local function geometry()
     if mode ~= 'wipe' and mode ~= 'horizontal' then return nil end
     local d = dimensions

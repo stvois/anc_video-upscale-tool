@@ -135,7 +135,7 @@ class NativePlayer:
         self.log.parent.mkdir(parents=True,exist_ok=True)
         self.pipe_name=r'\\.\pipe\VideoCompare_'+uuid.uuid4().hex
         command=[find_mpv(),'--no-config','--terminal=no','--osc=no','--input-default-bindings=no',
-            '--input-vo-keyboard=no','--input-cursor=yes','--cursor-autohide=no','--keep-open=always','--pause=yes',
+            '--input-vo-keyboard=yes','--input-cursor=yes','--cursor-autohide=no','--keep-open=always','--pause=yes',
             '--vo=gpu','--gpu-api=d3d11','--gpu-context=d3d11',f'--d3d11-output-format={output}',
             '--fbo-format=rgba16hf',
             '--hwdec=auto-copy',f'--dither-depth={8 if output=="rgba8" else 10 if output=="rgb10_a2" else "no"}',
@@ -251,6 +251,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
         self.applied_output=None
         self.actual_output='확인 중'
         self.export_pipeline=None
+        self.native_clip_key=None
         self.static_blink_state=None
         self.divider_drag=False
         self.fast_dragging=False
@@ -343,17 +344,20 @@ class PrecisionComparisonWindow(ComparisonWindow):
             'cmp_mode':str(SHADER_MODES[mode]),'cmp_position':f'{self.position.get()/100:.9f}',
             'cmp_blink':str(blink),'cmp_packing':str(packing)},coalesce='comparison-shader')
 
-    def start(self,seconds,play=False):
+    def start(self,seconds,play=False,offset_override=None,force_seek=False):
         if not self.loaded or self.closed: return
         previous=self.current
         if self.zoom.get()!='화면 맞춤': self.quality.set('원본 정밀')
         try:
-            offset=number(self.offset.get(),-1e7,1e7)
-            self.start_time,self.end_time=common_range(self.a,self.b,offset)
+            offset=number(self.offset.get(),-1e7,1e7) if offset_override is None else offset_override
+            self.start_time,self.end_time,_=self.comparison_bounds(offset)
         except (ValueError,PipelineError) as exc:
             messagebox.showerror('시차 오류',str(exc),parent=self.window); return
+        offset_changed=offset!=self.active_offset
         self.active_offset=offset
+        if offset_changed and self._clip_range is None:self._clip_defaults()
         self.current=max(self.start_time,min(self.end_time,seconds))
+        self.timeline.set(self.current);self.seek_text.set(f'{self.current:.3f}')
         self.playing=bool(play and not self.a.image)
         self.play_button.configure(text='일시정지' if self.playing else '재생')
         self.time_scale.configure(from_=self.start_time,to=max(self.start_time+.001,self.end_time))
@@ -365,13 +369,32 @@ class PrecisionComparisonWindow(ComparisonWindow):
             self.applied_output=output_format(self.output_mode.get(),bits)
             self.native=NativePlayer(self.canvas.winfo_id(),self.a.path,self.b.path,graph,self.native_events,self.applied_output)
         else:
+            clip_changed=self._sync_clip()
             changed=graph!=self.last_graph
             if changed:
                 self.native.command('set_property','lavfi-complex',graph); self.last_graph=graph
-            if changed or abs(self.current-previous)>1e-6:
+            if force_seek or clip_changed or changed or abs(self.current-previous)>1e-6:
                 self.native.command('seek',self.current,'absolute+exact')
             self.native.command('set_property','pause',not self.playing)
             self.apply_view()
+
+    def _sync_clip(self):
+        if not self.native_ready or self.a.image:return False
+        key=(self._clip_range,self.clip_loop.get(),self.active_offset)
+        if key==self.native_clip_key:return False
+        self.native_clip_key=key
+        self.native.command('set_property','ab-loop-b','no')
+        self.native.command('set_property','ab-loop-a','no')
+        if self._clip_range is None:
+            self.native.command('set_property','end','none')
+        elif self.clip_loop.get():
+            self.native.command('set_property','end','none')
+            self.native.command('set_property','ab-loop-count','inf')
+            self.native.command('set_property','ab-loop-a',self._clip_range[0])
+            self.native.command('set_property','ab-loop-b',self._clip_range[1])
+        else:
+            self.native.command('set_property','end',f'{self._clip_range[1]:.17g}')
+        return True
 
     def render(self):
         if self.closed or not self.loaded: return
@@ -441,6 +464,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
         self.native.close(); self.native=None; self.native_ready=False
         self.fast_dragging=False; self.divider_drag=False
         self.shader_key=None; self.view_key=None; self.divider_overlay_key=None
+        self.native_clip_key=None
         self.output_verified=False; self.actual_output='확인 중'; self.last_log_check=0
         self.log_offset=0; self.log_tail=''
         while not self.native_events.empty():
@@ -453,13 +477,20 @@ class PrecisionComparisonWindow(ComparisonWindow):
 
     def toggle_play(self):
         if not self.native or self.a.image: return
-        if self.current>=self.end_time-.01 and not self.playing: self.start(self.start_time,True); return
+        if self.current>=self.end_time-.01 and not self.playing:
+            self.start(self.start_time,True,force_seek=True); return
         self.playing=not self.playing
         self.native.command('set_property','pause',not self.playing)
         self.play_button.configure(text='일시정지' if self.playing else '재생')
 
     def step(self,direction):
         if not self.native or self.a.image: return
+        if self._clip_range is not None:
+            next_time=self.current+direction/max(self.a.fps,self.b.fps)
+            if next_time<self.start_time or next_time>self.end_time:
+                self.start(max(self.start_time,min(self.end_time,next_time)),False,
+                           offset_override=self.active_offset)
+                return
         self.native.command('set_property','pause',True); self.playing=False
         self.play_button.configure(text='재생')
         self.native.command('frame-step' if direction>0 else 'frame-back-step')
@@ -502,6 +533,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
             except queue.Empty: break
             if event=='ready':
                 self.native_ready=True
+                self._sync_clip()
                 self.native.command('seek',self.current,'absolute+exact')
                 self.native.command('set_property','pause',not self.playing)
                 self._update_shader()
@@ -509,6 +541,12 @@ class PrecisionComparisonWindow(ComparisonWindow):
             elif event=='message':
                 if payload.get('event')=='client-message':
                     args=payload.get('args',[])
+                    if len(args) in (2,3) and args[0]=='comparison-mark' and args[1] in ('in','out'):
+                        try:self.mark_clip(args[1],float(args[2]) if len(args)==3 else None)
+                        except ValueError:pass
+                    elif len(args)==2 and args[0]=='comparison-key':
+                        if args[1]=='fullscreen':self._fullscreen()
+                        elif args[1]=='escape':self.window.attributes('-fullscreen',False)
                     if len(args)==2 and args[0]=='comparison-fast-drag':
                         self.fast_dragging=args[1]=='down'; self.divider_drag=self.fast_dragging
                     elif len(args)==2 and args[0]=='comparison-fast-position':
@@ -582,7 +620,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
             needs_10=self.actual_output!='8비트' and max(self.a.bit_depth,self.b.bit_depth)>=10
             desktop=f' · 데스크톱 {self.desktop_depth}bpc'+(' (10bpc 설정 필요)' if self.desktop_depth<10 and needs_10 else '') if self.desktop_depth else ''
             self.view_caption.set(f'{self.quality.get()} · {self.native_format} → {output} · 디코더 {self.decoder}{desktop}')
-            self.status.set(f'A {self.current:.3f}초 / B {self.current+self.active_offset:.3f}초 · 공통 {self.start_time:.3f}~{self.end_time:.3f}초 · 영상 FPS로 재생')
+            self.status.set(f'A {self.current:.3f}초 / B {self.current+self.active_offset:.3f}초 · {self._clip_description()} · 영상 FPS로 재생')
             if time.monotonic()<self.notice_until: self.status.set(self.notice)
         super()._tick()
 

@@ -37,7 +37,9 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(preview_size(a,False),(960,540))
         self.assertEqual(preview_size(a,True),(3840,2160))
         self.assertEqual(common_range(a,b,2),(0,6-1/24))
-        self.assertEqual(common_range(a,b,-2),(2,10-1/24))
+        start,end=common_range(a,b,-2)
+        self.assertEqual(start,2)
+        self.assertAlmostEqual(end,10-1/24)
         for offset in (20,float('nan'),float('inf')):
             with self.assertRaises(PipelineError): common_range(a,b,offset)
         with self.assertRaises(PipelineError): common_range(a,replace(b,image=True),0)
