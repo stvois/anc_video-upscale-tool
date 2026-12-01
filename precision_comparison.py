@@ -334,7 +334,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
 
     def _update_shader(self):
         if not self.native_ready or self.fast_dragging: return
-        mode=MODES[self.mode.get()]
+        mode=self.comparison_mode()
         blink=int(time.monotonic()*2)%2 if mode=='blink' else 0
         packing=1 if packing_for_size(*self._size())=='stack' else 0
         key=(mode,self.position.get(),blink,packing)
@@ -398,6 +398,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
 
     def render(self):
         if self.closed or not self.loaded: return
+        self._single_caption()
         self.position_label.configure(text=f'{self.position.get():.3f}%')
         self.split_percent.set(f'{self.position.get():.6f}'.rstrip('0').rstrip('.'))
         self._update_divider()
@@ -427,24 +428,42 @@ class PrecisionComparisonWindow(ComparisonWindow):
         try:
             number(self.scale_percent.get(),1,1600)
             self.quality.set('원본 정밀')
-            self.zoom.set('직접 배율'); self.apply_view()
+            self.zoom.set('직접 배율'); self.render()
         except ValueError as exc: messagebox.showerror('배율 오류',str(exc),parent=self.window)
 
-    def apply_view(self):
-        if not self.native: return
-        try:
-            w,h=self._size()
-            ratio=aspect_ratio(self.aspect_custom.get() if self.aspect.get()=='직접 입력' else self.aspect.get()) or w/h
-            mode=MODES[self.mode.get()]
-            display_w,display_h=h*ratio,h
-            if mode=='side': display_w*=2
-            if mode=='stack': display_h*=2
-            percent=number(self.scale_percent.get(),1,1600) if self.zoom.get()=='직접 배율' else 100
-            x=number(self.pan_x.get(),-10,10); y=number(self.pan_y.get(),-10,10)
-        except ValueError as exc: messagebox.showerror('보기 설정 오류',str(exc),parent=self.window); return
+    def _view_parameters(self):
+        w,h=self._size()
+        ratio=aspect_ratio(self.aspect_custom.get() if self.aspect.get()=='직접 입력' else self.aspect.get()) or w/h
+        mode=self.comparison_mode()
+        display_w,display_h=h*ratio,h
+        if mode=='side': display_w*=2
+        if mode=='stack': display_h*=2
+        percent=number(self.scale_percent.get(),1,1600) if self.zoom.get()=='직접 배율' else 100
+        x=number(self.pan_x.get(),-10,10); y=number(self.pan_y.get(),-10,10)
         if self.zoom.get()=='화면 맞춤':
             fit=min(max(1,self.canvas.winfo_width())/display_w,max(1,self.canvas.winfo_height())/display_h)
             display_w*=fit; display_h*=fit
+        return w,h,display_w,display_h,percent,x,y
+
+    def wheel_zoom(self,steps,x,y):
+        if not self.native or not steps:return
+        try:_,_,dw,dh,percent,px,py=self._view_parameters()
+        except ValueError:return
+        old_w,old_h=dw*percent/100,dh*percent/100
+        self.quality.set('원본 정밀')
+        canonical_h=self._size()[1]*(2 if self.comparison_mode()=='stack' else 1)
+        new=max(1.,min(1600.,old_h/canonical_h*100*1.1**max(-20,min(20,steps))))
+        factor=canonical_h*new/100/old_h
+        self.scale_percent.set(f'{new:.8f}')
+        self.pan_x.set(f'{max(-10,min(10,px+(x-self.canvas.winfo_width()/2)*(1/(old_w*factor)-1/old_w))):.8f}')
+        self.pan_y.set(f'{max(-10,min(10,py+(y-self.canvas.winfo_height()/2)*(1/(old_h*factor)-1/old_h))):.8f}')
+        self.zoom.set('직접 배율')
+        self.render()
+
+    def apply_view(self):
+        if not self.native: return
+        try:w,h,display_w,display_h,percent,x,y=self._view_parameters()
+        except ValueError as exc: messagebox.showerror('보기 설정 오류',str(exc),parent=self.window); return
         key=(w,h,display_w,display_h,percent,x,y)
         if key==self.view_key: return
         self.view_key=key
@@ -475,6 +494,11 @@ class PrecisionComparisonWindow(ComparisonWindow):
     def reset_view(self):
         self.zoom.set('화면 맞춤'); self.pan_x.set('0.000'); self.pan_y.set('0.000'); self.apply_view()
 
+    def change_zoom(self,_value=None):
+        self.pan_x.set('0.000');self.pan_y.set('0.000')
+        if self.zoom.get()!='화면 맞춤':self.quality.set('원본 정밀')
+        self.start(self.current,self.playing,offset_override=self.active_offset)
+
     def toggle_play(self):
         if not self.native or self.a.image: return
         if self.current>=self.end_time-.01 and not self.playing:
@@ -497,7 +521,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
 
     def _press(self,event):
         self.drag_origin=(event.x,event.y,float(self.pan_x.get()),float(self.pan_y.get()))
-        mode=MODES[self.mode.get()]
+        mode=self.comparison_mode()
         geometry=divider_geometry(mode,self.osd,self.position.get()/100)
         near=geometry is not None and abs((event.x if mode=='wipe' else event.y)-geometry[0])<=16
         self.divider_drag=geometry is not None and (self.zoom.get()=='화면 맞춤' or near)
@@ -509,17 +533,19 @@ class PrecisionComparisonWindow(ComparisonWindow):
             ml=self.osd.get('ml',0); mt=self.osd.get('mt',0)
             w=self.osd.get('w',self.canvas.winfo_width())-ml-self.osd.get('mr',0)
             h=self.osd.get('h',self.canvas.winfo_height())-mt-self.osd.get('mb',0)
-            p=(event.x-ml)/max(1,w) if MODES[self.mode.get()]=='wipe' else (event.y-mt)/max(1,h)
+            p=(event.x-ml)/max(1,w) if self.comparison_mode()=='wipe' else (event.y-mt)/max(1,h)
             self.position.set(max(0,min(100,p*100))); self.render()
         elif self.zoom.get()!='화면 맞춤' and hasattr(self,'drag_origin'):
             x,y,px,py=self.drag_origin
-            self.pan_x.set(f'{px+(event.x-x)/max(1,self.canvas.winfo_width()):.4f}')
-            self.pan_y.set(f'{py+(event.y-y)/max(1,self.canvas.winfo_height()):.4f}')
+            try:_,_,dw,dh,percent,_,_=self._view_parameters()
+            except ValueError:return
+            self.pan_x.set(f'{max(-10,min(10,px+(event.x-x)/(dw*percent/100))):.8f}')
+            self.pan_y.set(f'{max(-10,min(10,py+(event.y-y)/(dh*percent/100))):.8f}')
             self.apply_view()
 
     def _update_divider(self):
         if not self.native_ready or self.fast_dragging: return
-        mode=MODES[self.mode.get()]
+        mode=self.comparison_mode()
         key=(mode,self.position.get(),self.zoom.get(),tuple(self.osd.get(k,0) for k in ('w','h','ml','mr','mt','mb')))
         if key==self.divider_overlay_key: return
         self.divider_overlay_key=key
@@ -548,6 +574,9 @@ class PrecisionComparisonWindow(ComparisonWindow):
                         if args[1]=='fullscreen':self._fullscreen()
                         elif args[1]=='escape':self.window.attributes('-fullscreen',False)
                         else:self._transport_action(args[1])
+                    elif len(args)==4 and args[0]=='comparison-wheel':
+                        try:self.wheel_zoom(float(args[1]),float(args[2]),float(args[3]))
+                        except ValueError:pass
                     if len(args)==2 and args[0]=='comparison-fast-drag':
                         self.fast_dragging=args[1]=='down'; self.divider_drag=self.fast_dragging
                     elif len(args)==2 and args[0]=='comparison-fast-position':
@@ -591,7 +620,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
         if self.native_ready:
             self._update_divider()
             self._update_shader()
-            if MODES[self.mode.get()]=='blink':
+            if self.comparison_mode()=='blink':
                 state=(self.playing,None if self.playing else int(time.monotonic()*2)%2)
                 if self.static_blink_state!=state:
                     self.static_blink_state=state; self.render()
@@ -630,11 +659,11 @@ class PrecisionComparisonWindow(ComparisonWindow):
         if self.export_pipeline is not None:
             self.notice='이전 비교 PNG를 저장하는 중입니다.'; self.notice_until=time.monotonic()+4; return
         seconds=self.current; offset=self.active_offset
-        mode=MODES[self.mode.get()]
+        mode=self.comparison_mode()
         if mode=='blink': mode='result' if int(time.monotonic()*2)%2 else 'original'
         size=self._size(); position=self.position.get()/100
         path=filedialog.asksaveasfilename(parent=self.window,title='고정밀 비교 PNG 저장 (16비트)',
-            defaultextension='.png',initialfile=f'compare16_{MODES[self.mode.get()]}_{self.current:.3f}s.png',filetypes=[('PNG','*.png')])
+            defaultextension='.png',initialfile=f'compare16_{self.comparison_mode()}_{self.current:.3f}s.png',filetypes=[('PNG','*.png')])
         if path:
             if Path(path).resolve() in (Path(self.a.path),Path(self.b.path)):
                 messagebox.showerror('저장 오류','입력 파일을 덮어쓸 수 없습니다.',parent=self.window); return

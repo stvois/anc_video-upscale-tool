@@ -26,7 +26,8 @@ except ImportError:
 MODES = {'좌우 나란히': 'side', '상하 나란히': 'stack', '세로 슬라이더': 'wipe',
          '가로 슬라이더': 'horizontal', '겹치기 (불투명도)': 'overlay',
          '차이 강조 ×4': 'difference', '번갈아 보기 (0.5초)': 'blink',
-         '원본 A만': 'original', '결과 B만': 'result'}
+         '단독 보기 (A/B)': 'original'}
+SINGLE_MODE='단독 보기 (A/B)'
 HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
@@ -278,6 +279,9 @@ class ComparisonWindow:
         self.window.minsize(900, 650)
         self.mode = tk.StringVar(value='세로 슬라이더')
         self.zoom = tk.StringVar(value='화면 맞춤')
+        self.single_side=tk.StringVar(value='A')
+        self.cpu_percent=100.
+        self.cpu_pan=(0.,0.)
         self.position = tk.DoubleVar(value=50)
         self.timeline = tk.DoubleVar(value=0)
         self.seek_text = tk.StringVar(value='0.000')
@@ -327,9 +331,12 @@ class ComparisonWindow:
         ttk.Label(outer, textvariable=self.metadata, wraplength=1140).pack(fill='x')
         row = ttk.Frame(outer); row.pack(fill='x', pady=6)
         ttk.Label(row, text='비교 모드').pack(side='left')
-        ttk.OptionMenu(row, self.mode, self.mode.get(), *MODES, command=lambda _v: self.render()).pack(side='left', padx=5)
+        self.mode_menu=ttk.OptionMenu(row, self.mode, self.mode.get(), *MODES, command=lambda _v: self.render())
+        self.mode_menu.pack(side='left', padx=5)
+        self.single_button=ttk.Button(row,text='단독 보기 · A ↔ B',command=self.switch_single)
+        self.single_button.pack(side='left',padx=4)
         ttk.OptionMenu(row, self.zoom, self.zoom.get(), '화면 맞춤', '결과 100% (드래그 이동)',
-                       command=lambda _v: self.start(self.current, self.playing)).pack(side='left')
+                       command=self.change_zoom).pack(side='left')
         ttk.Button(row, text='비교 이미지 저장', command=self.save).pack(side='left', padx=6)
         ttk.Button(row, text='전체 화면 F11', command=self._fullscreen).pack(side='right')
         mix = ttk.Frame(outer); mix.pack(fill='x')
@@ -338,7 +345,7 @@ class ComparisonWindow:
                   command=lambda _v: self.schedule_render()).pack(side='left', fill='x', expand=True, padx=8)
         self.position_label = ttk.Label(mix, text='50%', width=5); self.position_label.pack(side='right')
         ttk.Label(outer,textvariable=self.view_caption,foreground='#2f5d80').pack(fill='x')
-        ttk.Label(outer, text='A = 원본 (왼쪽/위)   B = 결과 (오른쪽/아래) · 슬라이더 화면을 드래그하여 경계 조절 · 100% 보기에서는 드래그로 화면 이동').pack(fill='x', pady=3)
+        ttk.Label(outer, text='A = 원본   B = 결과 · 휠: 확대/축소 · 확대 후 드래그: 화면 이동 · 노란 경계 드래그: 비교 비율 조절').pack(fill='x', pady=3)
         area = ttk.Frame(outer); area.pack(fill='both', expand=True)
         self.canvas = tk.Canvas(area, background='#202226', highlightthickness=0)
         xs = ttk.Scrollbar(area, orient='horizontal', command=self.canvas.xview)
@@ -349,6 +356,9 @@ class ComparisonWindow:
         self.canvas.bind('<Configure>', lambda _e: self.schedule_render())
         self.canvas.bind('<ButtonPress-1>', self._press)
         self.canvas.bind('<B1-Motion>', self._drag)
+        self.canvas.bind('<MouseWheel>',self._wheel)
+        self.canvas.bind('<Button-4>',lambda e:self.wheel_zoom(1,e.x,e.y))
+        self.canvas.bind('<Button-5>',lambda e:self.wheel_zoom(-1,e.x,e.y))
         transport = ttk.Frame(outer); transport.pack(fill='x', pady=6)
         self.prev_button = ttk.Button(transport, text='◀ 1프레임 (←)', command=lambda: self.step(-1)); self.prev_button.pack(side='left')
         self.play_button = ttk.Button(transport, text='재생', command=self.toggle_play); self.play_button.pack(side='left',padx=5)
@@ -387,6 +397,52 @@ class ComparisonWindow:
     def _fullscreen(self, _event=None):
         self.window.attributes('-fullscreen', not self.window.attributes('-fullscreen'))
 
+    def comparison_mode(self):
+        return ('original' if self.single_side.get()=='A' else 'result') if self.mode.get()==SINGLE_MODE else MODES[self.mode.get()]
+
+    def _single_caption(self):
+        active=self.mode.get()==SINGLE_MODE
+        side=self.single_side.get()
+        self.single_button.configure(text=f'{side} 보는 중 → {"B" if side=="A" else "A"} 보기' if active else '단독 보기 · A ↔ B')
+        return ('원본 A' if side=='A' else '결과 B')+'만 보기'
+
+    def switch_single(self):
+        if self.mode.get()==SINGLE_MODE:self.single_side.set('B' if self.single_side.get()=='A' else 'A')
+        else:self.mode.set(SINGLE_MODE)
+        self.render()
+
+    def _wheel(self,event):
+        self.wheel_zoom(event.delta/120,event.x,event.y)
+        return 'break'
+
+    def change_zoom(self,_value=None):
+        self.cpu_pan=(0.,0.)
+        self.start(self.current,self.playing,offset_override=self.active_offset)
+
+    def _cpu_view(self):
+        mode=self.comparison_mode()
+        w=self.b.width*(2 if mode=='side' else 1)
+        h=self.b.height*(2 if mode=='stack' else 1)
+        if self.zoom.get()=='화면 맞춤':
+            percent=100*min(max(1,self.canvas.winfo_width())/w,max(1,self.canvas.winfo_height())/h)
+            pan=(0.,0.)
+        else:
+            percent=self.cpu_percent if self.zoom.get()=='직접 배율' else 100.
+            pan=self.cpu_pan
+        return w*percent/100,h*percent/100,percent,pan
+
+    def wheel_zoom(self,steps,x,y):
+        if not self.loaded or not steps:return
+        w,h,percent,(px,py)=self._cpu_view()
+        new=max(1.,min(1600.,percent*1.1**max(-20,min(20,steps))))
+        factor=new/percent
+        self.cpu_pan=(max(-10,min(10,px+(x-self.canvas.winfo_width()/2)*(1/(w*factor)-1/w))),
+                      max(-10,min(10,py+(y-self.canvas.winfo_height()/2)*(1/(h*factor)-1/h))))
+        reload=self.zoom.get()=='화면 맞춤'
+        self.cpu_percent=new;self.zoom.set('직접 배율')
+        self.render()
+        if reload:self.start(self.current,self.playing,offset_override=self.active_offset)
+
     def _install_transport_keys(self):
         # Run before widget/class bindings, including Entry, Scale and Button.
         # A toplevel binding alone runs after those and may never see the key.
@@ -421,16 +477,25 @@ class ComparisonWindow:
         return 'break' if consume else None
 
     def _press(self, event):
-        self.canvas.scan_mark(event.x,event.y)
-        self._drag(event)
+        if not self.frames:return
+        self.cpu_drag_origin=(event.x,event.y,*self._cpu_view()[3])
+        mode=self.comparison_mode()
+        x,y,w,h=self.display_box
+        near=(mode=='wipe' and abs(event.x-(x+w*self.position.get()/100))<=12 or
+              mode=='horizontal' and abs(event.y-(y+h*self.position.get()/100))<=12)
+        self.cpu_divider_drag=mode in ('wipe','horizontal') and (self.zoom.get()=='화면 맞춤' or near)
+        if self.cpu_divider_drag:self._drag(event)
 
     def _drag(self, event):
-        if self.zoom.get() != '화면 맞춤':
-            self.canvas.scan_dragto(event.x,event.y,gain=1)
-        elif self.frames and MODES[self.mode.get()] in ('wipe','horizontal'):
+        if self.frames and getattr(self,'cpu_divider_drag',False):
             x,y,w,h = self.display_box
-            ratio = (event.x-x)/w if MODES[self.mode.get()]=='wipe' else (event.y-y)/h
+            ratio = (event.x-x)/w if self.comparison_mode()=='wipe' else (event.y-y)/h
             self.position.set(max(0,min(100,ratio*100))); self.schedule_render()
+        elif self.zoom.get()!='화면 맞춤' and hasattr(self,'cpu_drag_origin'):
+            x,y,px,py=self.cpu_drag_origin
+            w,h,*_=self._cpu_view()
+            self.cpu_pan=(max(-10,min(10,px+(event.x-x)/w)),max(-10,min(10,py+(event.y-y)/h)))
+            self.schedule_render()
 
     def schedule_render(self):
         if not self.closed and self.pending_render is None:
@@ -443,27 +508,35 @@ class ComparisonWindow:
     def render(self):
         if self.closed or self.frames is None:
             return
-        mode=MODES[self.mode.get()]
+        mode=self.comparison_mode()
+        single_caption=self._single_caption()
         self.position_label.configure(text=f'{self.position.get():.0f}%')
         blink_b=int(time.monotonic()*2)%2==1
         self.blink_phase=blink_b
-        self.view_caption.set(('현재 B 결과' if blink_b else '현재 A 원본') if mode=='blink' else self.mode.get())
+        self.view_caption.set(('현재 B 결과' if blink_b else '현재 A 원본') if mode=='blink' else single_caption if self.mode.get()==SINGLE_MODE else self.mode.get())
         result=compose(*self.frames,mode,self.position.get()/100,blink_b)
-        if self.zoom.get()=='화면 맞춤':
-            result.thumbnail((max(1,self.canvas.winfo_width()-8),max(1,self.canvas.winfo_height()-8)),Image.Resampling.LANCZOS)
-        self.rendered=result
-        self.photo=ImageTk.PhotoImage(result,master=self.window)
-        cw,ch=self.canvas.winfo_width(),self.canvas.winfo_height()
-        x,y=max(0,(cw-result.width)//2),max(0,(ch-result.height)//2)
-        self.display_box=(x,y,result.width,result.height)
-        self.canvas.delete('all'); self.canvas.create_image(x,y,image=self.photo,anchor='nw')
-        self.canvas.configure(scrollregion=(0,0,max(cw,result.width),max(ch,result.height)))
+        cw,ch=max(1,self.canvas.winfo_width()),max(1,self.canvas.winfo_height())
+        w,h,_,(px,py)=self._cpu_view()
+        x,y=(cw-w)/2+px*w,(ch-h)/2+py*h
+        self.display_box=(x,y,w,h)
+        # Resample only the visible viewport, even at 1600% zoom.
+        visible=Image.new('RGB',(cw,ch),'#202226')
+        left,top=max(0,math.ceil(x)),max(0,math.ceil(y))
+        right,bottom=min(cw,math.floor(x+w)),min(ch,math.floor(y+h))
+        if right>left and bottom>top:
+            box=(max(0,(left-x)/w*result.width),max(0,(top-y)/h*result.height),
+                 min(result.width,(right-x)/w*result.width),min(result.height,(bottom-y)/h*result.height))
+            visible.paste(result.resize((right-left,bottom-top),Image.Resampling.LANCZOS,box=box),(left,top))
+        self.rendered=visible
+        self.photo=ImageTk.PhotoImage(visible,master=self.window)
+        self.canvas.delete('all'); self.canvas.create_image(0,0,image=self.photo,anchor='nw')
+        self.canvas.configure(scrollregion=(0,0,cw,ch))
         if mode in ('wipe','horizontal'):
             fraction=self.position.get()/100
             if mode=='wipe':
-                line=(x+result.width*fraction,y,x+result.width*fraction,y+result.height)
+                line=(x+w*fraction,y,x+w*fraction,y+h)
             else:
-                line=(x,y+result.height*fraction,x+result.width,y+result.height*fraction)
+                line=(x,y+h*fraction,x+w,y+h*fraction)
             self.canvas.create_line(*line,fill='#ffcf40',width=2)
 
     def seek(self):
@@ -652,7 +725,7 @@ class ComparisonWindow:
             elif event=='error' and payload[0]==self.version:
                 self.playing=False; self.play_button.configure(text='재생'); self.status.set('프레임 읽기 실패')
                 messagebox.showerror('비교 오류',payload[1],parent=self.window)
-        if changed or (self.frames and MODES[self.mode.get()]=='blink' and
+        if changed or (self.frames and self.comparison_mode()=='blink' and
                        self.blink_phase != (int(time.monotonic()*2)%2==1)):
             self.render()
         self.tick_id=self.window.after(getattr(self,'tick_interval',50),self._tick)
@@ -661,7 +734,7 @@ class ComparisonWindow:
         if self.rendered is None: return
         snapshot=self.rendered.copy()
         path=filedialog.asksaveasfilename(parent=self.window,title='현재 비교 화면 저장',
-            defaultextension='.png',initialfile=f'compare_{MODES[self.mode.get()]}_{self.current:.3f}s.png',
+            defaultextension='.png',initialfile=f'compare_{self.comparison_mode()}_{self.current:.3f}s.png',
             filetypes=[('PNG','*.png')])
         if path:
             try:

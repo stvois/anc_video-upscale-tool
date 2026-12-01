@@ -34,6 +34,12 @@ end,{repeatable=true})
 mp.add_forced_key_binding('RIGHT','comparison-next-frame',function()
     mp.commandv('script-message','comparison-key','next')
 end,{repeatable=true})
+local function wheel(steps)
+    local p=mp.get_property_native('mouse-pos') or {}
+    mp.commandv('script-message','comparison-wheel',tostring(steps),tostring(p.x or 0),tostring(p.y or 0))
+end
+mp.add_forced_key_binding('WHEEL_UP','comparison-zoom-in',function() wheel(1) end)
+mp.add_forced_key_binding('WHEEL_DOWN','comparison-zoom-out',function() wheel(-1) end)
 
 local function geometry()
     if mode ~= 'wipe' and mode ~= 'horizontal' then return nil end

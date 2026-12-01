@@ -110,7 +110,8 @@ class RangePlaybackTests(unittest.TestCase):
                     for key in ('space','Left','Right'):
                         widget.event_generate('<KeyPress-'+key+'>')
                         widget.event_generate('<KeyRelease-'+key+'>')
-                        self.root.update()
+                        # Generated keys dispatch synchronously. Do not pump
+                        # asynchronous player clock updates into the text check.
                     self.assertEqual(play.call_count,1,(widget,play.call_count))
                     self.assertEqual([call.args for call in step.call_args_list],[(-1,),(1,)],widget)
                 self.assertEqual(v.seek_text.get(),original_text)

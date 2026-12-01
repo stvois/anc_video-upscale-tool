@@ -177,7 +177,7 @@ class NativeTests(unittest.TestCase):
                     self.assertEqual(viewer.last_graph,original_graph)
                     self.assertAlmostEqual(viewer.current,original_time)
                     self.assertLessEqual(peak_queue,5,'Slider requests must not build up a backlog')
-                    viewer.mode.set('원본 A만'); viewer.zoom.set('결과 100% (드래그 이동)')
+                    viewer.mode.set('단독 보기 (A/B)'); viewer.single_side.set('A'); viewer.zoom.set('결과 100% (드래그 이동)')
                     viewer.start(viewer.current); viewer.render()
                     pump(lambda:viewer.osd.get('w',0)-viewer.osd.get('ml',0)-viewer.osd.get('mr',0)==1024)
                     gpu_gradient=folder/'gpu-gradient.png'
@@ -190,6 +190,48 @@ class NativeTests(unittest.TestCase):
                     visible=[gpu_values[(midrow*dims['w']+x)*3]
                              for x in range(int(dims['ml']),int(dims['w']-dims['mr']))]
                     self.assertGreater(len(set(visible)),256,'GPU shader must retain more than 8-bit gradations')
+                    # A/B is one menu item; switching and wheel/pan only change
+                    # GPU display properties, preserving the cached 10-bit frame.
+                    saved_graph=viewer.last_graph;saved_time=viewer.current
+                    with patch.object(viewer.native,'command',wraps=viewer.native.command) as commands:
+                        viewer.single_button.invoke()
+                        self.assertEqual(viewer.comparison_mode(),'result')
+                        viewer.native.command('get_property','glsl-shader-opts',request=950)
+                        pump(lambda:950 in viewer.responses)
+                        self.assertEqual(int(viewer.responses[950]['data']['cmp_mode']),8)
+                        viewer.single_button.invoke()
+                        self.assertEqual(viewer.comparison_mode(),'original')
+                        viewer.native.command('get_property','glsl-shader-opts',request=951)
+                        pump(lambda:951 in viewer.responses)
+                        self.assertEqual(int(viewer.responses[951]['data']['cmp_mode']),7)
+                        viewer.scale_percent.set('150');viewer.apply_scale()
+                        pump(lambda:viewer.osd.get('w',0)-viewer.osd.get('ml',0)-viewer.osd.get('mr',0)==1536)
+                        dims=dict(viewer.osd);x=int(dims['w']*.3);y=int(dims['h']*.5)
+                        old_width=dims['w']-dims['ml']-dims['mr']
+                        anchor=(x-dims['ml'])/old_width
+                        viewer.native.command('mouse',x,y)
+                        viewer.native.command('keypress','WHEEL_UP')
+                        pump(lambda:abs(float(viewer.scale_percent.get())-165)<.001)
+                        pump(lambda:abs((viewer.osd['w']-viewer.osd['ml']-viewer.osd['mr'])/old_width-1.1)<.005)
+                        self.assertAlmostEqual((x-viewer.osd['ml'])/(viewer.osd['w']-viewer.osd['ml']-viewer.osd['mr']),anchor,delta=.003)
+                        left=viewer.osd['ml'];top=viewer.osd['mt']
+                        viewer.native.command('mouse',100,100)
+                        viewer.native.command('keydown','MBTN_LEFT')
+                        pump(lambda:getattr(viewer,'drag_origin',())[:2]==(100,100))
+                        viewer.native.command('mouse',180,140)
+                        pump(lambda:abs(viewer.osd['ml']-left-80)<=2)
+                        self.assertAlmostEqual(viewer.osd['mt']-top,40,delta=2)
+                        viewer.native.command('keyup','MBTN_LEFT')
+                        viewer.native.command('keypress','WHEEL_DOWN')
+                        pump(lambda:abs(float(viewer.scale_percent.get())-150)<.001)
+                        self.assertFalse(any(c.args and c.args[0]=='seek' for c in commands.call_args_list))
+                        self.assertFalse(any(len(c.args)>1 and c.args[1]=='lavfi-complex' for c in commands.call_args_list))
+                    self.assertEqual(viewer.last_graph,saved_graph)
+                    self.assertAlmostEqual(viewer.current,saved_time)
+                    self.assertEqual(viewer.applied_output,'rgb10_a2')
+                    viewer.zoom.set('화면 맞춤');viewer.change_zoom()
+                    self.assertEqual(float(viewer.pan_x.get()),0)
+                    self.assertEqual(float(viewer.pan_y.get()),0)
                     viewer.reset_view()
                     viewer.quality.set('창 맞춤 고속');viewer.render()
                     pump(lambda:viewer.rebuild_id is None)

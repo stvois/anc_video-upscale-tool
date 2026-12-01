@@ -443,10 +443,10 @@ class VideoUpscalerApp:
         Button(engine_row,text='GPU 비교 플레이어 설치',command=self._install_comparison_player).pack(side=LEFT,padx=5)
         Button(files, text='비교 창 열기', command=self._open_comparison, width=20, height=2).pack(anchor='w',pady=6)
         Label(self.compare_tab, text=(
-            '좌우·상하 나란히 / 세로·가로 슬라이더 / 겹치기 / 차이 강조 ×4 / 번갈아 보기 / 원본·결과 단독\n'
+            '좌우·상하 나란히 / 세로·가로 슬라이더 / 겹치기 / 차이 강조 ×4 / 번갈아 보기 / 단독 보기 (A/B 전환 버튼)\n'
             '영상: 같은 시각으로 무음 재생, 타임라인 이동, 원본 기준 1프레임 이동, 결과 시차 조절\n'
             'IN/OUT 구간 지정 (I/O 키·현재 프레임·시간 입력), 선택 구간 재생·반복 / OUT 정지\n'
-            '화면 맞춤 / 결과 100% 보기와 드래그 이동 / 현재 비교 이미지 PNG 저장 / F11 전체 화면\n\n'
+            '휠 확대·축소 / 확대 후 드래그 이동 / 화면 맞춤 / 현재 비교 이미지 PNG 저장 / F11 전체 화면\n\n'
             '작업 완료 시 비교 파일 경로가 자동으로 채워집니다. 폴더 작업은 첫 생성 결과를 사용합니다.\n'
             '파일은 수정하지 않습니다. 비교 화면에서만 원본을 결과 크기에 맞춥니다. 투명도는 흰 배경으로 표시합니다.\n'
             '기본 GPU 비교: 원본 해상도·16비트 입력·GPU 셰이더 비교, 자동/8/10/16F 출력, 정밀 배율·비율·경계 입력.\n'
