@@ -58,6 +58,20 @@ class NavigationTests(unittest.TestCase):
                         self.assertAlmostEqual(v.display_box[0]-before[0],80,places=5)
                         self.assertAlmostEqual(v.display_box[1]-before[1],40,places=5)
                         self.assertFalse(start.called)
+                    # Tab reserves focus traversal, works for still images, and
+                    # preserves the selected viewport just like the A/B button.
+                    saved=(v.zoom.get(),v.cpu_percent,v.cpu_pan,v.current)
+                    for widget in (v.seek_entry,v.single_button,v.canvas):
+                        widget.focus_force();root.update()
+                        before=v.single_side.get()
+                        with patch.object(v,'start',wraps=v.start) as start:
+                            widget.event_generate('<KeyPress-Tab>')
+                            widget.event_generate('<KeyPress-Tab>')
+                            widget.event_generate('<KeyRelease-Tab>')
+                            self.assertNotEqual(v.single_side.get(),before)
+                            self.assertIs(root.focus_get(),widget)
+                            self.assertEqual((v.zoom.get(),v.cpu_percent,v.cpu_pan,v.current),saved)
+                            self.assertFalse(start.called)
                     # Upper zoom limit never allocates a 16x full-frame bitmap.
                     v.wheel_zoom(100,cw/2,ch/2);v.wheel_zoom(100,cw/2,ch/2)
                     self.assertLessEqual(v.cpu_percent,1600)

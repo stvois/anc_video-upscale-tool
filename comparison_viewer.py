@@ -333,7 +333,7 @@ class ComparisonWindow:
         ttk.Label(row, text='비교 모드').pack(side='left')
         self.mode_menu=ttk.OptionMenu(row, self.mode, self.mode.get(), *MODES, command=lambda _v: self.render())
         self.mode_menu.pack(side='left', padx=5)
-        self.single_button=ttk.Button(row,text='단독 보기 · A ↔ B',command=self.switch_single)
+        self.single_button=ttk.Button(row,text='단독 보기 · A ↔ B (Tab)',command=self.switch_single)
         self.single_button.pack(side='left',padx=4)
         ttk.OptionMenu(row, self.zoom, self.zoom.get(), '화면 맞춤', '결과 100% (드래그 이동)',
                        command=self.change_zoom).pack(side='left')
@@ -403,7 +403,7 @@ class ComparisonWindow:
     def _single_caption(self):
         active=self.mode.get()==SINGLE_MODE
         side=self.single_side.get()
-        self.single_button.configure(text=f'{side} 보는 중 → {"B" if side=="A" else "A"} 보기' if active else '단독 보기 · A ↔ B')
+        self.single_button.configure(text=f'{side} 보는 중 → {"B" if side=="A" else "A"} 보기 (Tab)' if active else '단독 보기 · A ↔ B (Tab)')
         return ('원본 A' if side=='A' else '결과 B')+'만 보기'
 
     def switch_single(self):
@@ -447,33 +447,35 @@ class ComparisonWindow:
         # Run before widget/class bindings, including Entry, Scale and Button.
         # A toplevel binding alone runs after those and may never see the key.
         self.transport_tag='ComparisonTransport'+str(self.window)
-        self.transport_space_down=False
+        self.transport_pressed=set()
         self.transport_bindings=[]
         def bind(sequence,callback):
             command=self.window.bind_class(self.transport_tag,sequence,callback)
             self.transport_bindings.append((sequence,command))
-        for key,action in (('space','play'),('Left','previous'),('Right','next')):
+        for key,action in (('space','play'),('Left','previous'),('Right','next'),('Tab','switch')):
             bind('<KeyPress-'+key+'>',lambda event,a=action:self._transport_key(event,a))
             bind('<KeyRelease-'+key+'>',lambda event,a=action:self._transport_release(a))
-        bind('<FocusOut>',lambda _e:self._transport_release('play',False))
+        bind('<FocusOut>',lambda _e:self.transport_pressed.clear())
         def install(widget):
             widget.bindtags((self.transport_tag,)+widget.bindtags())
             for child in widget.winfo_children():install(child)
         install(self.window)
 
     def _transport_action(self,action):
-        if self.closed or not self.loaded or self.a.image:return
+        if self.closed or not self.loaded:return
+        if action=='switch':self.switch_single();return
+        if self.a.image:return
         if action=='play':self.toggle_play()
         elif action=='previous':self.step(-1)
         elif action=='next':self.step(1)
 
     def _transport_key(self,event,action):
-        if action!='play' or not self.transport_space_down:self._transport_action(action)
-        if action=='play':self.transport_space_down=True
+        if action not in ('play','switch') or action not in self.transport_pressed:self._transport_action(action)
+        if action in ('play','switch'):self.transport_pressed.add(action)
         return 'break'
 
     def _transport_release(self,action,consume=True):
-        if action=='play':self.transport_space_down=False
+        self.transport_pressed.discard(action)
         return 'break' if consume else None
 
     def _press(self, event):

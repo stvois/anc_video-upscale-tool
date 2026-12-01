@@ -224,6 +224,11 @@ class NativeTests(unittest.TestCase):
                         viewer.native.command('keyup','MBTN_LEFT')
                         viewer.native.command('keypress','WHEEL_DOWN')
                         pump(lambda:abs(float(viewer.scale_percent.get())-150)<.001)
+                        viewport=(viewer.zoom.get(),viewer.scale_percent.get(),viewer.pan_x.get(),viewer.pan_y.get())
+                        for side in ('B','A'):
+                            viewer.native.command('keypress','TAB')
+                            pump(lambda:viewer.single_side.get()==side)
+                            self.assertEqual((viewer.zoom.get(),viewer.scale_percent.get(),viewer.pan_x.get(),viewer.pan_y.get()),viewport)
                         self.assertFalse(any(c.args and c.args[0]=='seek' for c in commands.call_args_list))
                         self.assertFalse(any(len(c.args)>1 and c.args[1]=='lavfi-complex' for c in commands.call_args_list))
                     self.assertEqual(viewer.last_graph,saved_graph)
