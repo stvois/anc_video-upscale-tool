@@ -63,6 +63,7 @@ class PreparationPreview:
         scroll.bind('<Configure>',lambda e:scroll.itemconfigure(item,width=e.width))
         scroll.bind('<MouseWheel>',lambda e:scroll.yview_scroll(-int(e.delta/120),'units'))
         ttk.Label(sidebar,text='수치 입력 또는 슬라이더 조절',font=('',11,'bold')).pack(anchor='w',pady=(0,5))
+        app._build_preparation_preset_controls(sidebar,compact=True)
         self.scales={};self.entries={}
         for key,label,lo,hi,default,step in CONTROLS:
             block=ttk.Frame(sidebar);block.pack(fill='x',pady=2)

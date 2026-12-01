@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -30,6 +31,7 @@ from tkinter import (
 )
 from tkinter import filedialog, messagebox, scrolledtext
 from image_adjustments import CONTROLS,ImageAdjustments
+from preparation_presets import PreparationPresets
 
 from video_upscaler_core import (
     APP_DIR,
@@ -150,6 +152,10 @@ class VideoUpscalerApp:
         self.prep_values={key:StringVar(value=str(default)) for key,_,_,_,default,_ in CONTROLS}
         self.prep_saturation = self.prep_values['saturation']
         self.prep_editor=None
+        self.prep_preset_store=PreparationPresets(USER_DATA_DIR/'preparation_presets.json')
+        self.prep_preset_name=StringVar(value='새 보정 프리셋')
+        self.prep_preset_status=StringVar(value='이름 입력 후 저장 · 다른 이미지에도 같은 보정값 적용')
+        self.prep_preset_boxes=[]
         self.prep_strength.trace_add('write',lambda *_:self.prep_values['shadow_lift'].set(
             str(ImagePreparationPipeline.AMOUNTS[PREP_STRENGTHS[self.prep_strength.get()]]*100)))
         self.prep_format = StringVar(value='PNG 8비트 (생성 입력용)')
@@ -412,6 +418,7 @@ class VideoUpscalerApp:
         self._file_row(files, '출력', self.prep_output, self._choose_preparation_output)
         options = LabelFrame(self.prep_tab, text='이미지 밝기·톤·컬러 보정 (수치 직접 입력)', padx=10, pady=8)
         options.pack(fill=X, pady=(10,0))
+        self._build_preparation_preset_controls(options)
         row = Frame(options)
         row.pack(fill=X)
         self._option(row, '암부 프리셋 (선택 시 수치 입력)', self.prep_strength, list(PREP_STRENGTHS), menu_width=24)
@@ -561,6 +568,78 @@ class VideoUpscalerApp:
         try:params=ImageAdjustments(**{key:float(variable.get()) for key,variable in self.prep_values.items()})
         except ValueError:raise ValueError('보정값에는 유효한 숫자를 입력하세요.') from None
         return params.validate()
+
+    def _build_preparation_preset_controls(self,parent,compact=False):
+        box=ttk.LabelFrame(parent,text='보정값 프리셋 · 이름 입력 또는 목록 선택',padding=5)
+        box.pack(fill=X,pady=(0,6))
+        row=ttk.Frame(box);row.pack(fill=X)
+        combo=ttk.Combobox(row,textvariable=self.prep_preset_name,width=25)
+        combo.pack(side=LEFT,fill=X,expand=True)
+        self.prep_preset_boxes.append(combo)
+        buttons=ttk.Frame(box if compact else row)
+        buttons.pack(fill=X,pady=(4,0)) if compact else buttons.pack(side=LEFT)
+        actions=(('저장 / 갱신',self._save_preparation_preset),('불러오기',self._load_preparation_preset),
+                 ('JSON 내보내기',self._export_preparation_preset),('JSON 가져오기',self._import_preparation_preset))
+        for i,(label,callback) in enumerate(actions):
+            button=ttk.Button(buttons,text=label,command=callback)
+            if compact:button.grid(row=i//2,column=i%2,sticky='ew',padx=2,pady=2)
+            else:button.pack(side=LEFT,padx=3)
+        if compact:
+            buttons.columnconfigure(0,weight=1);buttons.columnconfigure(1,weight=1)
+        ttk.Label(box,textvariable=self.prep_preset_status,wraplength=300 if compact else 880).pack(fill=X,pady=(3,0))
+        self._refresh_preparation_presets()
+
+    def _refresh_preparation_presets(self):
+        try:names=self.prep_preset_store.names()
+        except (OSError,ValueError) as exc:
+            names=[];self.prep_preset_status.set(f'프리셋 목록 확인 필요: {exc}')
+        alive=[]
+        for combo in self.prep_preset_boxes:
+            if combo.winfo_exists():combo.configure(values=names);alive.append(combo)
+        self.prep_preset_boxes=alive
+
+    def _preset_parent(self):
+        return self.prep_editor.window if self.prep_editor and not self.prep_editor.closed else self.root
+
+    def _apply_preparation_preset(self,name,params):
+        params.validate()
+        for key,variable in self.prep_values.items():variable.set(str(getattr(params,key)))
+        self.prep_preset_name.set(name)
+        self.prep_preset_status.set(f'적용: {name} · 현재 보정값을 다음 이미지에도 유지합니다.')
+
+    def _save_preparation_preset(self):
+        try:
+            name=self.prep_preset_store.save(self.prep_preset_name.get(),self._preparation_adjustments())
+            self.prep_preset_name.set(name);self._refresh_preparation_presets()
+            self.prep_preset_status.set(f'저장 완료: {name} · 같은 이름으로 저장하면 갱신됩니다.')
+        except (OSError,ValueError) as exc:messagebox.showerror('보정 프리셋 저장 오류',str(exc),parent=self._preset_parent())
+
+    def _load_preparation_preset(self):
+        try:
+            name=self.prep_preset_name.get().strip();params=self.prep_preset_store.load(name)
+            self._apply_preparation_preset(name,params)
+        except (OSError,ValueError) as exc:messagebox.showerror('보정 프리셋 불러오기 오류',str(exc),parent=self._preset_parent())
+
+    def _export_preparation_preset(self):
+        try:
+            params=self._preparation_adjustments()
+            name=self.prep_preset_name.get().strip() or '보정 프리셋'
+            filename='prep_'+re.sub(r'[<>:"/\\|?*\x00-\x1f]','_',name).strip(' .')+'.json'
+            path=filedialog.asksaveasfilename(parent=self._preset_parent(),title='현재 보정값 프리셋 내보내기',
+                defaultextension='.json',initialfile=filename,filetypes=[('보정 프리셋 JSON','*.json')])
+            if path:
+                self.prep_preset_store.export(path,name,params)
+                self.prep_preset_status.set(f'내보내기 완료: {Path(path).name}')
+        except (OSError,ValueError) as exc:messagebox.showerror('프리셋 내보내기 오류',str(exc),parent=self._preset_parent())
+
+    def _import_preparation_preset(self):
+        path=filedialog.askopenfilename(parent=self._preset_parent(),title='이미지 보정 프리셋 가져오기',
+            filetypes=[('보정 프리셋 JSON','*.json')])
+        if not path:return
+        try:
+            name,params=self.prep_preset_store.import_file(path)
+            self._refresh_preparation_presets();self._apply_preparation_preset(name,params)
+        except (OSError,ValueError) as exc:messagebox.showerror('프리셋 가져오기 오류',str(exc),parent=self._preset_parent())
 
     def _reset_preparation(self,generation=True):
         params=ImageAdjustments(shadow_lift=8 if generation else 0)

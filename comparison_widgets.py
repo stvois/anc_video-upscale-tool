@@ -9,7 +9,7 @@ def dark_comparison(window):
     style=ttk.Style(window)
     previous=style.theme_use()
     classes=('TFrame','TLabel','TLabelframe','TLabelframe.Label','TButton',
-             'TMenubutton','TCheckbutton','TEntry','Horizontal.TScale',
+             'TMenubutton','TCheckbutton','TEntry','TCombobox','Horizontal.TScale',
              'Horizontal.TScrollbar','Vertical.TScrollbar')
     layouts={}
     try:
@@ -47,6 +47,10 @@ def dark_comparison(window):
         if isinstance(widget,ttk.OptionMenu):
             widget['menu'].configure(background='#25282e',foreground='#e1e5eb',
                                      activebackground='#375b7b',activeforeground='#ffffff',borderwidth=0)
+        if isinstance(widget,ttk.Combobox):
+            popup=widget.tk.call('ttk::combobox::PopdownWindow',str(widget))
+            widget.tk.call(str(popup)+'.f.l','configure','-background','#25282e','-foreground','#e1e5eb',
+                           '-selectbackground','#375b7b','-selectforeground','#ffffff')
         for child in widget.winfo_children():visit(child)
     window.configure(background='#25282e');visit(window)
     # Windows title bar follows the viewer, without altering display/media colors.
