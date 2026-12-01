@@ -13,6 +13,18 @@ from video_upscaler_core import ImagePreparationPipeline,ImageUpscaleSettings,fi
 
 
 class AdjustmentMathTests(unittest.TestCase):
+    def test_viewport_geometry_crop_and_bounded_bitmap(self):
+        from preparation_preview import view_geometry,viewport
+        box,scale,fit=view_geometry((1600,900),'원본만',800,600)
+        self.assertEqual(box,(0,75,800,450));self.assertEqual(scale,.5)
+        original=Image.new('RGB',(160,90),(12,34,56))
+        box,scale,_=view_geometry(original.size,'원본만',800,600,16,(.2,-.1))
+        actual=viewport(original,800,600,box)
+        self.assertEqual(actual.size,(800,600))
+        self.assertEqual(actual.getpixel((400,300)),(12,34,56))
+        self.assertEqual(view_geometry(original.size,'원본만',800,600,2,(.1,.2)),
+                         view_geometry(original.size,'보정만',800,600,2,(.1,.2)))
+
     def test_neutral_controls_directions_and_validation(self):
         sample=(.2,.4,.6)
         for actual,expected in zip(transform(ImageAdjustments())(*sample),sample):self.assertAlmostEqual(actual,expected)
@@ -111,6 +123,72 @@ class AdjustmentIntegrationTests(unittest.TestCase):
                     self.assertEqual(editor.last_image.getpixel((100,100)),(60,100,150))
                     editor.window.geometry('1300x820');count=editor.render_count
                     pump(lambda:editor.render_count>count and 'ms' in editor.status.get())
+                    self.assertEqual(editor.decode_count,1)
+                    pump(lambda:editor.applied_version==editor.version)
+                    # Wheel anchors the cursor, and drag displacement is measured
+                    # in displayed pixels rather than a scaled full-image bitmap.
+                    cw,ch=editor.canvas.winfo_width(),editor.canvas.winfo_height()
+                    old=editor.image_box;x=int(cw*.3);y=int(ch*.6)
+                    anchor=((x-old[0])/old[2],(y-old[1])/old[3])
+                    editor.canvas.event_generate('<MouseWheel>',delta=120,x=x,y=y)
+                    pump(lambda:editor.applied_version==editor.version)
+                    new=editor.image_box
+                    self.assertAlmostEqual(new[2]/old[2],1.1,places=6)
+                    self.assertAlmostEqual((x-new[0])/new[2],anchor[0],places=6)
+                    self.assertAlmostEqual((y-new[1])/new[3],anchor[1],places=6)
+                    editor.canvas.event_generate('<ButtonPress-1>',x=100,y=100)
+                    editor.canvas.event_generate('<B1-Motion>',x=180,y=140)
+                    editor.canvas.event_generate('<ButtonRelease-1>',x=180,y=140)
+                    pump(lambda:editor.applied_version==editor.version)
+                    self.assertAlmostEqual(editor.image_box[0]-new[0],80,places=5)
+                    self.assertAlmostEqual(editor.image_box[1]-new[1],40,places=5)
+                    state=(editor.zoom_scale,editor.pan,editor.image_box)
+                    entry=editor.entries['gamma'];entry.focus_force();root.update()
+                    for target in ('보정만','원본만'):
+                        entry.event_generate('<KeyPress-Tab>');entry.event_generate('<KeyPress-Tab>')
+                        entry.event_generate('<KeyRelease-Tab>')
+                        pump(lambda:editor.applied_version==editor.version)
+                        self.assertEqual(editor.mode.get(),target)
+                        self.assertIs(root.focus_get(),entry)
+                        self.assertEqual((editor.zoom_scale,editor.pan,editor.image_box),state)
+                    app.prep_values['brightness'].set('18')
+                    pump(lambda:editor.applied_version==editor.version)
+                    self.assertEqual((editor.zoom_scale,editor.pan,editor.image_box),state)
+                    # Zoomed wipe retains its handle; other areas still pan.
+                    editor.mode.set('세로 슬라이더');editor.schedule(0)
+                    pump(lambda:editor.applied_version==editor.version)
+                    box=editor.image_box;line=round(box[0]+box[2]*editor.position.get()/100)
+                    pan=editor.pan;position=editor.position.get()
+                    editor.canvas.event_generate('<ButtonPress-1>',x=line,y=ch//2)
+                    editor.canvas.event_generate('<B1-Motion>',x=line+40,y=ch//2)
+                    editor.canvas.event_generate('<ButtonRelease-1>',x=line+40,y=ch//2)
+                    pump(lambda:editor.applied_version==editor.version)
+                    self.assertGreater(editor.position.get(),position)
+                    self.assertEqual(editor.pan,pan)
+                    # Navigation must continue painting while motion events
+                    # arrive faster than the coalescing interval.
+                    count=editor.render_count
+                    editor.canvas.event_generate('<ButtonPress-1>',x=10,y=10)
+                    for i in range(40):
+                        editor.canvas.event_generate('<B1-Motion>',x=10+i,y=10+i)
+                        root.update();time.sleep(.005)
+                    self.assertGreater(editor.render_count,count)
+                    editor.canvas.event_generate('<ButtonRelease-1>',x=49,y=49)
+                    pump(lambda:editor.applied_version==editor.version)
+                    editor.wheel_zoom(100,cw/2,ch/2);editor.wheel_zoom(100,cw/2,ch/2)
+                    pump(lambda:editor.applied_version==editor.version)
+                    self.assertLessEqual(editor.zoom_scale,16)
+                    self.assertEqual(editor.last_image.size,(cw,ch))
+                    params=app._preparation_adjustments();mode=editor.mode.get();position=editor.position.get()
+                    editor.canvas.event_generate('<ButtonPress-2>',x=100,y=100)
+                    editor.canvas.event_generate('<ButtonRelease-2>',x=100,y=100)
+                    pump(lambda:editor.applied_version==editor.version)
+                    self.assertIsNone(editor.zoom_scale);self.assertEqual(editor.pan,(0.,0.))
+                    box=editor.image_box
+                    self.assertGreaterEqual(box[0],-1);self.assertGreaterEqual(box[1],-1)
+                    self.assertLessEqual(box[0]+box[2],cw+1);self.assertLessEqual(box[1]+box[3],ch+1)
+                    self.assertEqual((editor.mode.get(),editor.position.get()),(mode,position))
+                    self.assertEqual(app._preparation_adjustments(),params)
                     self.assertEqual(editor.decode_count,1)
                     editor.close();editor.thread.join(timeout=2)
                     self.assertFalse(editor.thread.is_alive())
