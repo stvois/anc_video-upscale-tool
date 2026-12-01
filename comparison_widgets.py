@@ -72,8 +72,6 @@ class RangeTimeline(tk.Canvas):
         self.bind('<B1-Motion>',self.motion)
         self.bind('<ButtonRelease-1>',self.release)
         self.bind('<Escape>',self.cancel)
-        self.bind('<Left>',lambda _e:viewer.step(-1))
-        self.bind('<Right>',lambda _e:viewer.step(1))
         self.bind('<Destroy>',self.cleanup)
 
     def cleanup(self,event):

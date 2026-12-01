@@ -547,6 +547,7 @@ class PrecisionComparisonWindow(ComparisonWindow):
                     elif len(args)==2 and args[0]=='comparison-key':
                         if args[1]=='fullscreen':self._fullscreen()
                         elif args[1]=='escape':self.window.attributes('-fullscreen',False)
+                        else:self._transport_action(args[1])
                     if len(args)==2 and args[0]=='comparison-fast-drag':
                         self.fast_dragging=args[1]=='down'; self.divider_drag=self.fast_dragging
                     elif len(args)==2 and args[0]=='comparison-fast-position':

@@ -101,6 +101,45 @@ class RangePlaybackTests(unittest.TestCase):
             self.pump(lambda:not v.playing and v.current<.75)
             self.assertEqual(ttk.Style(self.root).theme_use(),theme)
             v.clear_clip()
+            # Transport keys precede Entry cursor edits, Button invocation and
+            # Scale movement, and are consumed once regardless of focus.
+            for widget in (v.seek_entry,v.offset_entry,v.play_button,v.next_button,v.time_scale,v.canvas):
+                widget.focus_force();self.root.update()
+                original_text=v.seek_text.get();original_offset=v.offset.get()
+                with patch.object(v,'toggle_play') as play,patch.object(v,'step') as step:
+                    for key in ('space','Left','Right'):
+                        widget.event_generate('<KeyPress-'+key+'>')
+                        widget.event_generate('<KeyRelease-'+key+'>')
+                        self.root.update()
+                    self.assertEqual(play.call_count,1,(widget,play.call_count))
+                    self.assertEqual([call.args for call in step.call_args_list],[(-1,),(1,)],widget)
+                self.assertEqual(v.seek_text.get(),original_text)
+                self.assertEqual(v.offset.get(),original_offset)
+            # Holding Space does not rapidly toggle playback on auto-repeat.
+            with patch.object(v,'toggle_play') as play:
+                v.canvas.focus_force();self.root.update()
+                v.canvas.event_generate('<KeyPress-space>')
+                v.canvas.event_generate('<KeyPress-space>')
+                v.canvas.event_generate('<KeyRelease-space>');self.root.update()
+                self.assertEqual(play.call_count,1)
+            if isinstance(v,PrecisionComparisonWindow):
+                v.start(.5);self.pump(lambda:abs(v.current-.5)<1e-5)
+                # start() sets the UI clock optimistically; wait for the actual
+                # native seek to finish before testing an independent frame key.
+                deadline=time.monotonic()+3
+                while True:
+                    v.responses.pop(920,None);v.native.command('get_property','seeking',request=920)
+                    self.pump(lambda:920 in v.responses)
+                    if v.responses[920].get('data') is False:break
+                    self.assertLess(time.monotonic(),deadline)
+                v.native.command('keypress','RIGHT')
+                self.pump(lambda:v.current>.55 and not v.playing)
+                self.assertAlmostEqual(v.current,frame_time(v.a,7),places=5)
+                v.native.command('keypress','LEFT')
+                self.pump(lambda:abs(v.current-.5)<1e-5)
+                v.native.command('keypress','SPACE');self.pump(lambda:v.playing and v.current>.6)
+                v.native.command('keypress','SPACE');self.pump(lambda:not v.playing)
+                v.start(0)
             v.clip_in.set('00:00:00.250');v.clip_out.set('00:00:00.750')
             v.clip_loop.set(False);v.apply_clip()
             self.pump(lambda:abs(v.current-.25)<1e-5)

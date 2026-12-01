@@ -306,6 +306,7 @@ class ComparisonWindow:
         self._clip_range=None
         self._build()
         dark_comparison(self.window)
+        self._install_transport_keys()
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.window.bind('<F11>', self._fullscreen)
         self.window.bind('<Escape>', lambda _e: self.window.attributes('-fullscreen', False))
@@ -349,9 +350,9 @@ class ComparisonWindow:
         self.canvas.bind('<ButtonPress-1>', self._press)
         self.canvas.bind('<B1-Motion>', self._drag)
         transport = ttk.Frame(outer); transport.pack(fill='x', pady=6)
-        self.prev_button = ttk.Button(transport, text='◀ 1프레임', command=lambda: self.step(-1)); self.prev_button.pack(side='left')
+        self.prev_button = ttk.Button(transport, text='◀ 1프레임 (←)', command=lambda: self.step(-1)); self.prev_button.pack(side='left')
         self.play_button = ttk.Button(transport, text='재생', command=self.toggle_play); self.play_button.pack(side='left',padx=5)
-        self.next_button = ttk.Button(transport, text='1프레임 ▶', command=lambda: self.step(1)); self.next_button.pack(side='left')
+        self.next_button = ttk.Button(transport, text='1프레임 (→) ▶', command=lambda: self.step(1)); self.next_button.pack(side='left')
         ttk.Label(transport,text='원본 시각(초)').pack(side='left',padx=(12,3))
         self.seek_entry=ttk.Entry(transport,textvariable=self.seek_text,width=10); self.seek_entry.pack(side='left')
         self.seek_entry.bind('<Return>',lambda _e:self.seek())
@@ -359,6 +360,7 @@ class ComparisonWindow:
         ttk.Label(transport,text='결과 B 시차(초)').pack(side='left',padx=(12,3))
         self.offset_entry=ttk.Entry(transport,textvariable=self.offset,width=8); self.offset_entry.pack(side='left')
         self.offset_entry.bind('<Return>',lambda _e:self.seek())
+        ttk.Label(transport,text='Space: 재생 / 정지').pack(side='right',padx=5)
         clip=ttk.LabelFrame(outer,text='비교 구간 · A 원본 시각',padding=5); clip.pack(fill='x',pady=(0,4))
         row=ttk.Frame(clip); row.pack(fill='x')
         self.clip_controls=[]
@@ -384,6 +386,39 @@ class ComparisonWindow:
 
     def _fullscreen(self, _event=None):
         self.window.attributes('-fullscreen', not self.window.attributes('-fullscreen'))
+
+    def _install_transport_keys(self):
+        # Run before widget/class bindings, including Entry, Scale and Button.
+        # A toplevel binding alone runs after those and may never see the key.
+        self.transport_tag='ComparisonTransport'+str(self.window)
+        self.transport_space_down=False
+        self.transport_bindings=[]
+        def bind(sequence,callback):
+            command=self.window.bind_class(self.transport_tag,sequence,callback)
+            self.transport_bindings.append((sequence,command))
+        for key,action in (('space','play'),('Left','previous'),('Right','next')):
+            bind('<KeyPress-'+key+'>',lambda event,a=action:self._transport_key(event,a))
+            bind('<KeyRelease-'+key+'>',lambda event,a=action:self._transport_release(a))
+        bind('<FocusOut>',lambda _e:self._transport_release('play',False))
+        def install(widget):
+            widget.bindtags((self.transport_tag,)+widget.bindtags())
+            for child in widget.winfo_children():install(child)
+        install(self.window)
+
+    def _transport_action(self,action):
+        if self.closed or not self.loaded or self.a.image:return
+        if action=='play':self.toggle_play()
+        elif action=='previous':self.step(-1)
+        elif action=='next':self.step(1)
+
+    def _transport_key(self,event,action):
+        if action!='play' or not self.transport_space_down:self._transport_action(action)
+        if action=='play':self.transport_space_down=True
+        return 'break'
+
+    def _transport_release(self,action,consume=True):
+        if action=='play':self.transport_space_down=False
+        return 'break' if consume else None
 
     def _press(self, event):
         self.canvas.scan_mark(event.x,event.y)
@@ -645,6 +680,10 @@ class ComparisonWindow:
 
     def close(self):
         self.closed=True
+        for sequence,command in self.transport_bindings:
+            self.window.unbind_class(self.transport_tag,sequence)
+            self.window.tk.deletecommand(command)
+        self.transport_bindings=[]
         for timer in (self.tick_id,self.pending_render):
             if timer is not None:
                 self.window.after_cancel(timer)
