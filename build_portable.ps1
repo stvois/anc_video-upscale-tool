@@ -58,6 +58,15 @@ New-Item -ItemType Directory -Force -Path $PortableRoot | Out-Null
 
 Copy-Item -LiteralPath $ExeSource -Destination (Join-Path $PortableRoot "VideoUpscaler.exe")
 Copy-Item -LiteralPath (Join-Path $ProjectRoot "PORTABLE_README.txt") -Destination $PortableRoot
+$ManualFolder = Join-Path $ProjectRoot 'docs'
+$ManualDestination = Join-Path $PortableRoot 'docs'
+New-Item -ItemType Directory -Force -Path $ManualDestination | Out-Null
+foreach ($ManualName in @('USER_MANUAL_KO.pdf','USER_MANUAL_KO.html')) {
+    $ManualSource = Join-Path $ManualFolder $ManualName
+    if (Test-Path -LiteralPath $ManualSource) {
+        Copy-Item -LiteralPath $ManualSource -Destination $ManualDestination
+    }
+}
 $PillowNotice = Join-Path $DistRoot "licenses\Pillow-LICENSE.txt"
 if (-not (Test-Path -LiteralPath $PillowNotice)) { throw "Pillow license missing. Rebuild EXE first." }
 $PillowNotices = Join-Path $PortableRoot "third_party\pillow"

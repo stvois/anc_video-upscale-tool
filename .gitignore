@@ -39,4 +39,9 @@ build/
 dist/
 *.spec
 
+# Manual render QA and duplicate generated output
+.manual_work/
+output/
+!docs/assets/manual_*.png
+
 
