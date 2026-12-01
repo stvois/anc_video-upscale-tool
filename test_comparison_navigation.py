@@ -76,9 +76,19 @@ class NavigationTests(unittest.TestCase):
                     v.wheel_zoom(100,cw/2,ch/2);v.wheel_zoom(100,cw/2,ch/2)
                     self.assertLessEqual(v.cpu_percent,1600)
                     self.assertEqual(v.rendered.size,(cw,ch))
-                    v.zoom.set('화면 맞춤');v.change_zoom();v.render()
+                    state=(v.mode.get(),v.single_side.get(),v.current,v.playing)
+                    with patch.object(v,'start',wraps=v.start) as start:
+                        v.canvas.event_generate('<ButtonPress-2>',x=100,y=100)
+                        v.canvas.event_generate('<ButtonRelease-2>',x=100,y=100)
+                        self.assertFalse(start.called)
+                    self.assertEqual(v.zoom.get(),'화면 맞춤')
+                    self.assertEqual(v.cpu_percent,100)
                     self.assertEqual(v._cpu_view()[3],(0.,0.))
                     self.assertEqual(v.cpu_pan,(0.,0.))
+                    self.assertEqual((v.mode.get(),v.single_side.get(),v.current,v.playing),state)
+                    x,y,w,h=v.display_box
+                    self.assertGreaterEqual(x,-1);self.assertGreaterEqual(y,-1)
+                    self.assertLessEqual(x+w,cw+1);self.assertLessEqual(y+h,ch+1)
             finally:
                 if v:v.close()
                 root.destroy()

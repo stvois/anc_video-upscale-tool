@@ -345,7 +345,7 @@ class ComparisonWindow:
                   command=lambda _v: self.schedule_render()).pack(side='left', fill='x', expand=True, padx=8)
         self.position_label = ttk.Label(mix, text='50%', width=5); self.position_label.pack(side='right')
         ttk.Label(outer,textvariable=self.view_caption,foreground='#2f5d80').pack(fill='x')
-        ttk.Label(outer, text='A = 원본   B = 결과 · 휠: 확대/축소 · 확대 후 드래그: 화면 이동 · 노란 경계 드래그: 비교 비율 조절').pack(fill='x', pady=3)
+        ttk.Label(outer, text='A = 원본   B = 결과 · 휠: 확대/축소 · 휠 버튼: 창 맞춤 초기화 · 확대 후 드래그: 이동 · 노란 경계: 비교 비율').pack(fill='x', pady=3)
         area = ttk.Frame(outer); area.pack(fill='both', expand=True)
         self.canvas = tk.Canvas(area, background='#202226', highlightthickness=0)
         xs = ttk.Scrollbar(area, orient='horizontal', command=self.canvas.xview)
@@ -357,6 +357,7 @@ class ComparisonWindow:
         self.canvas.bind('<ButtonPress-1>', self._press)
         self.canvas.bind('<B1-Motion>', self._drag)
         self.canvas.bind('<MouseWheel>',self._wheel)
+        self.canvas.bind('<Button-2>',self._middle_reset)
         self.canvas.bind('<Button-4>',lambda e:self.wheel_zoom(1,e.x,e.y))
         self.canvas.bind('<Button-5>',lambda e:self.wheel_zoom(-1,e.x,e.y))
         transport = ttk.Frame(outer); transport.pack(fill='x', pady=6)
@@ -419,6 +420,16 @@ class ComparisonWindow:
         self.cpu_pan=(0.,0.)
         self.start(self.current,self.playing,offset_override=self.active_offset)
 
+    def reset_view(self):
+        if not self.loaded:return
+        self.cpu_percent=100.;self.cpu_pan=(0.,0.)
+        self.cpu_divider_drag=False
+        self.zoom.set('화면 맞춤');self.render()
+
+    def _middle_reset(self,_event=None):
+        self.reset_view()
+        return 'break'
+
     def _cpu_view(self):
         mode=self.comparison_mode()
         w=self.b.width*(2 if mode=='side' else 1)
@@ -464,6 +475,7 @@ class ComparisonWindow:
     def _transport_action(self,action):
         if self.closed or not self.loaded:return
         if action=='switch':self.switch_single();return
+        if action=='reset':self.reset_view();return
         if self.a.image:return
         if action=='play':self.toggle_play()
         elif action=='previous':self.step(-1)

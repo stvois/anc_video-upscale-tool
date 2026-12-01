@@ -492,7 +492,9 @@ class PrecisionComparisonWindow(ComparisonWindow):
         self.start(current,playing)
 
     def reset_view(self):
+        self.scale_percent.set('100.00')
         self.zoom.set('화면 맞춤'); self.pan_x.set('0.000'); self.pan_y.set('0.000'); self.apply_view()
+        self._update_divider()
 
     def change_zoom(self,_value=None):
         self.pan_x.set('0.000');self.pan_y.set('0.000')
