@@ -41,6 +41,7 @@ class Media:
     pixel_format: str
     codec: str
     sample_aspect: float = 1.
+    bit_depth: int = 8
 
     @classmethod
     def probe(cls, path: str) -> 'Media':
@@ -77,9 +78,14 @@ class Media:
             width, height = height, width
             sar=1/sar
         fmt = str(stream.get('pix_fmt', 'unknown'))
+        import re
+        bits=int(stream.get('bits_per_raw_sample') or 0)
+        if not bits:
+            match=re.search(r'(?:p|gbrap?)(9|10|12|14|16)(?:le|be)?$',fmt)
+            bits=int(match.group(1)) if match else 16 if fmt.startswith(('rgb48','rgba64','bgra64','gray16','ya16')) else 10 if fmt.startswith('p010') else 8
         alpha = (fmt.startswith(('rgba', 'bgra', 'argb', 'abgr', 'gbrap', 'yuva', 'ya')) or fmt == 'pal8')
         return cls(str(Path(path).resolve()), width, height, duration, fps or 24,
-                   image, alpha, fmt, str(stream.get('codec_name', 'unknown')),sar)
+                   image, alpha, fmt, str(stream.get('codec_name', 'unknown')),sar,bits)
 
 
 def common_range(a: Media, b: Media, offset: float) -> tuple[float, float]:
@@ -439,7 +445,7 @@ class ComparisonWindow:
         if changed or (self.frames and MODES[self.mode.get()]=='blink' and
                        self.blink_phase != (int(time.monotonic()*2)%2==1)):
             self.render()
-        self.tick_id=self.window.after(50,self._tick)
+        self.tick_id=self.window.after(getattr(self,'tick_interval',50),self._tick)
 
     def save(self):
         if self.rendered is None: return

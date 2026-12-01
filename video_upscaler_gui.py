@@ -157,7 +157,7 @@ class VideoUpscalerApp:
         self.compare_original = StringVar()
         self.compare_result = StringVar()
         self.compare_job = StringVar(value='영상 업스케일')
-        self.compare_engine = StringVar(value='고정밀 GPU (10비트 출력)')
+        self.compare_engine = StringVar(value='고정밀 GPU (정밀도 선택)')
         self.comparison_windows = []
 
         self.clean_input_path = StringVar()
@@ -439,7 +439,7 @@ class VideoUpscalerApp:
         Button(row, text='작업 입력/출력 가져오기', command=self._use_comparison_job).pack(side=LEFT,padx=5)
         engine_row = Frame(files); engine_row.pack(fill=X,pady=5)
         self._option(engine_row,'비교 방식',self.compare_engine,
-            ['고정밀 GPU (10비트 출력)','기존 CPU (8비트 미리보기)'],menu_width=30)
+            ['고정밀 GPU (정밀도 선택)','기존 CPU (8비트 미리보기)'],menu_width=30)
         Button(engine_row,text='GPU 비교 플레이어 설치',command=self._install_comparison_player).pack(side=LEFT,padx=5)
         Button(files, text='비교 창 열기', command=self._open_comparison, width=20, height=2).pack(anchor='w',pady=6)
         Label(self.compare_tab, text=(
@@ -448,7 +448,7 @@ class VideoUpscalerApp:
             '화면 맞춤 / 결과 100% 보기와 드래그 이동 / 현재 비교 이미지 PNG 저장 / F11 전체 화면\n\n'
             '작업 완료 시 비교 파일 경로가 자동으로 채워집니다. 폴더 작업은 첫 생성 결과를 사용합니다.\n'
             '파일은 수정하지 않습니다. 비교 화면에서만 원본을 결과 크기에 맞춥니다. 투명도는 흰 배경으로 표시합니다.\n'
-            '기본 GPU 비교: 원본 해상도·16비트 필터·10비트 출력, 창 자동 맞춤, 정밀 배율·비율·경계 수치 입력.\n'
+            '기본 GPU 비교: 원본 해상도·16비트 입력·GPU 셰이더 비교, 자동/8/10/16F 출력, 정밀 배율·비율·경계 입력.\n'
             '실제 10비트 모니터 표시는 디스플레이·Windows/NVIDIA 10bpc 설정에 따릅니다. 기존 CPU 방식은 8비트·최대 15fps입니다.'
         ), justify=LEFT, anchor='w', fg='#666666').pack(fill=X,pady=12)
 
@@ -482,7 +482,7 @@ class VideoUpscalerApp:
             messagebox.showerror('비교 파일 없음','A 원본과 B 결과 파일을 선택하세요.')
             return
         try:
-            if self.compare_engine.get()=='고정밀 GPU (10비트 출력)':
+            if self.compare_engine.get()=='고정밀 GPU (정밀도 선택)':
                 from precision_comparison import PrecisionComparisonWindow as ComparisonWindow
             else:
                 from comparison_viewer import ComparisonWindow

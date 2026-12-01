@@ -1572,6 +1572,7 @@ class ImageUpscalePipeline:
                 self.cancel()
                 break
         return_code = self.current_process.wait()
+        self.current_process.stdout.close()
         self.current_process = None
         self._check_cancelled()
         if return_code != 0:

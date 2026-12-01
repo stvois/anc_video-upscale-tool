@@ -48,6 +48,7 @@ try {
         --add-data "gpu_clean.py;." `
         --add-data "setup_comparison_player.ps1;." `
         --add-data "comparison_pointer.lua;." `
+        --add-data "comparison_gpu.glsl;." `
         "video_upscaler_gui.py"
 
     if ($LASTEXITCODE -ne 0) {
