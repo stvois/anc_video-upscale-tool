@@ -141,7 +141,7 @@ class NativePlayer:
             '--hwdec=auto-copy',f'--dither-depth={8 if output=="rgba8" else 10 if output=="rgb10_a2" else "no"}',
             '--deband=no','--interpolation=no',
             '--audio=no','--sub=no','--keepaspect=yes','--keepaspect-window=no',
-            '--background=color','--background-color=#FFFFFF',
+            '--background=color','--background-color=#1B1E23',
             '--image-display-duration=inf','--screenshot-high-bit-depth=yes','--screenshot-format=png',
             f'--script={RESOURCE_DIR / "comparison_pointer.lua"}',
             f'--glsl-shader={RESOURCE_DIR / "comparison_gpu.glsl"}',

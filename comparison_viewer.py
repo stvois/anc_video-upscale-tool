@@ -15,6 +15,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from video_upscaler_core import IMAGE_EXTENSIONS, PipelineError, find_ffmpeg, find_ffprobe
+from comparison_widgets import RangeTimeline, dark_comparison
 
 try:
     from PIL import Image, ImageChops, ImageTk
@@ -304,6 +305,7 @@ class ComparisonWindow:
         self.clip_summary=tk.StringVar(value='영상을 불러오면 비교 구간을 지정할 수 있습니다.')
         self._clip_range=None
         self._build()
+        dark_comparison(self.window)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.window.bind('<F11>', self._fullscreen)
         self.window.bind('<Escape>', lambda _e: self.window.attributes('-fullscreen', False))
@@ -375,10 +377,8 @@ class ComparisonWindow:
         ttk.Label(options,textvariable=self.clip_summary).pack(side='left',padx=8)
         ttk.Label(clip,text='초 또는 HH:MM:SS.mmm · IN 포함 / OUT 미포함 · 현재→OUT은 현재 프레임 끝으로 지정',foreground='#666666').pack(anchor='w',pady=(2,0))
         for control in self.clip_controls:control.configure(state='disabled')
-        self.time_scale = ttk.Scale(outer, from_=0, to=1, variable=self.timeline)
+        self.time_scale = RangeTimeline(outer,self)
         self.time_scale.pack(fill='x')
-        self.time_scale.bind('<ButtonRelease-1>',lambda _e:self.start(self.timeline.get(),False))
-        self.time_scale.bind('<KeyRelease>',lambda _e:self.start(self.timeline.get(),False))
         ttk.Label(outer,textvariable=self.status).pack(fill='x')
         ttk.Label(outer,text='표시: 8비트 RGB 미리보기 · 무음 재생 최대 15fps · 원본은 결과 해상도에 맞춰 Lanczos 확대 · 비율이 다르면 흰 여백\nHDR 색 정확도·10비트 밴딩 판정용이 아닙니다. 100% 보기는 미리보기 축소를 해제하므로 고해상도 영상에서 느릴 수 있습니다.',foreground='#666666').pack(fill='x',pady=(4,0))
 

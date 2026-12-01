@@ -7,6 +7,8 @@ from pathlib import Path
 from dataclasses import replace
 from tkinter import Tk
 from unittest.mock import patch
+from types import SimpleNamespace
+from tkinter import ttk
 from comparison_viewer import ComparisonWindow, Media, parse_time, clip_bounds, frame_time
 from precision_comparison import PrecisionComparisonWindow, find_mpv
 from video_upscaler_core import PipelineError, find_ffmpeg
@@ -68,6 +70,37 @@ class RangePlaybackTests(unittest.TestCase):
             self.viewer=v=viewer_type(self.root,str(self.source),str(self.source))
             v.window.attributes('-alpha',0)
             self.pump(lambda:v.loaded and (v.native_ready if isinstance(v,PrecisionComparisonWindow) else v.frames is not None))
+            ruler=v.time_scale
+            theme=ttk.Style(self.root).theme_use()
+            self.assertEqual(str(v.window.cget('background')),'#25282e')
+            self.assertEqual(str(v.seek_entry.cget('style')),'Comparison.TEntry')
+            # Drag IN and OUT over the full ruler, not a zoomed selection.
+            for which,target,y in (('in',.25,17),('out',.75,62)):
+                old=v._clip_range or (0,2)
+                event=SimpleNamespace(x=ruler.x(old[0 if which=='in' else 1]),y=y)
+                ruler.press(event)
+                self.assertEqual(ruler.drag,which)
+                with patch.object(v,'start',wraps=v.start) as start:
+                    moved=SimpleNamespace(x=ruler.x(target),y=y)
+                    ruler.motion(moved)
+                    self.assertFalse(start.called,'Dragging must not restart decoders on each movement')
+                    ruler.release(moved)
+                    self.assertEqual(start.call_count,1)
+            self.assertEqual(v._clip_range,(.25,.75))
+            self.assertEqual((ruler.low,ruler.high),(0,2))
+            old=v._clip_range
+            ruler.press(SimpleNamespace(x=ruler.x(.25),y=17))
+            ruler.motion(SimpleNamespace(x=ruler.x(1.5),y=17))
+            self.assertLess(ruler.preview[0],ruler.preview[1])
+            ruler.cancel();self.assertEqual(v._clip_range,old)
+            # Resizing keeps time mapping stable; seeking remains range-clamped.
+            self.assertAlmostEqual(ruler.timestamp(ruler.x(.5)),.5)
+            ruler.press(SimpleNamespace(x=ruler.x(1.5),y=39))
+            self.assertEqual(ruler.drag,'seek')
+            ruler.release(SimpleNamespace(x=ruler.x(1.5),y=39))
+            self.pump(lambda:not v.playing and v.current<.75)
+            self.assertEqual(ttk.Style(self.root).theme_use(),theme)
+            v.clear_clip()
             v.clip_in.set('00:00:00.250');v.clip_out.set('00:00:00.750')
             v.clip_loop.set(False);v.apply_clip()
             self.pump(lambda:abs(v.current-.25)<1e-5)
