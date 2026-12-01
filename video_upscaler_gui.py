@@ -684,7 +684,7 @@ class VideoUpscalerApp:
         extra.pack(fill=X, pady=5)
         self._option(extra, "원본 유지", self.clean_original, list(ORIGINAL_KEEP), menu_width=24)
         self._option(extra, "필터 처리 장치", self.clean_filter_device, list(CLEAN_FILTER_DEVICES), menu_width=24)
-        Label(options, text="속도 추천: 암부 단독 → CPU / 발광부·통합 → NVIDIA GPU  (이 PC 측정 기준, 영상 길이·설정에 따라 다름)",
+        Label(options, text="모드 체크 시 자동 전환: 암부 → CPU / 발광부·통합 → NVIDIA GPU / 모두 해제 → CPU (이후 수동 변경 가능)",
               fg="#2f5d80", anchor="w").pack(fill=X)
         Label(options, text="NVIDIA 필터: 암부·발광부·통합 지원 · 고정밀 CUDA 엔진 필요 · CPU와 결과 차이 있음", fg="#666666", anchor="w").pack(fill=X)
         checks = Frame(options)
@@ -731,6 +731,9 @@ class VideoUpscalerApp:
             for key, variable in modes.items():
                 if key != name:
                     variable.set(False)
+            self.clean_filter_device.set('CPU (기존 방식)' if name=='shadow' else 'NVIDIA GPU (CUDA)')
+        elif not any(variable.get() for variable in modes.values()):
+            self.clean_filter_device.set('CPU (기존 방식)')
 
     def _file_row(self, parent: Frame, text: str, variable: StringVar, command) -> None:
         row = Frame(parent)
