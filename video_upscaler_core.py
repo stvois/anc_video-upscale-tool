@@ -6,6 +6,7 @@ performed by ffmpeg, Real-ESRGAN-ncnn-vulkan and (optionally)
 RIFE-ncnn-vulkan, so it is easy to run on a normal Windows Python install.
 """
 from __future__ import annotations
+from image_adjustments import ImageAdjustments,transform
 
 import hashlib
 import json
@@ -110,6 +111,7 @@ class ImageUpscaleSettings:
     prep_saturation: float = 1.0
     prep_png16: bool = False
     remove_alpha: bool = False
+    prep_adjustments: ImageAdjustments | None = None
 
 
 @dataclass(frozen=True)
@@ -1935,13 +1937,18 @@ class ImagePreparationPipeline(ImageUpscalePipeline):
     """
     AMOUNTS = {'light': .045, 'balanced': .08, 'strong': .14}
 
+    def adjustments(self):
+        return self.settings.prep_adjustments or ImageAdjustments(
+            shadow_lift=self.AMOUNTS[self.settings.prep_strength]*100,
+            saturation=self.settings.prep_saturation*100)
+
     def validate(self) -> list[Path]:
         if self.settings.backend != 'prep' or self.settings.scale != 1:
             raise PipelineError('생성용 이미지 보정은 원본 해상도로 실행해야 합니다.')
         if self.settings.prep_strength not in self.AMOUNTS:
             raise PipelineError('지원하지 않는 생성용 보정 강도입니다.')
-        if not .8 <= self.settings.prep_saturation <= 1.2:
-            raise PipelineError('생성용 채도는 80~120% 범위여야 합니다.')
+        try:self.adjustments().validate()
+        except ValueError as exc:raise PipelineError(str(exc)) from exc
         return super().validate()
 
     def _collect_inputs(self) -> list[Path]:
@@ -1964,10 +1971,7 @@ class ImagePreparationPipeline(ImageUpscalePipeline):
     def correct_rgb(r: float, g: float, b: float, amount: float, saturation: float) -> tuple[float, float, float]:
         # RGB signal-domain treatment (not exposure in linear light). A common
         # offset lifts dark regions without independently bending RGB channels.
-        luma = .2126*r + .7152*g + .0722*b
-        color = [max(0., min(1., luma + (c-luma)*saturation)) for c in (r,g,b)]
-        lift = min(amount * (1-luma)**3, 1-max(color))
-        return tuple(c+lift for c in color)
+        return transform(ImageAdjustments(shadow_lift=amount*100,saturation=saturation*100))(r,g,b)
 
     def _lut(self) -> Path:
         path = self.work_root/'prep.cube'
@@ -1976,22 +1980,25 @@ class ImagePreparationPipeline(ImageUpscalePipeline):
         size = 33
         lines = ['TITLE "Generation reference shadow preparation"', f'LUT_3D_SIZE {size}',
                  'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1']
-        amount = self.AMOUNTS[self.settings.prep_strength]
+        correct=transform(self.adjustments())
         for b in range(size):
             for g in range(size):
                 for r in range(size):
-                    value = self.correct_rgb(r/(size-1),g/(size-1),b/(size-1),amount,self.settings.prep_saturation)
+                    value = correct(r/(size-1),g/(size-1),b/(size-1))
                     lines.append(' '.join(f'{v:.8f}' for v in value))
         path.write_text('\n'.join(lines), encoding='ascii')
         return path
 
-    def _normalize(self, source: Path, target: Path, info: ImageInfo) -> None:
+    def check_source_color(self,source:Path):
         metadata = subprocess.check_output([
             self.ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
             'stream=color_transfer,color_primaries', '-of', 'json', str(source),
         ], creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0).decode()
         if any(v in metadata for v in ('smpte2084', 'arib-std-b67', 'bt2020')):
             raise PipelineError('생성용 보정은 SDR/sRGB 이미지용입니다. HDR/광색역은 먼저 sRGB로 변환하세요.')
+
+    def _normalize(self, source: Path, target: Path, info: ImageInfo) -> None:
+        self.check_source_color(source)
         self._lut()
         command = [self.ffmpeg, '-hide_banner', '-y', '-i', str(source.resolve())]
         if info.has_alpha:
@@ -2004,7 +2011,7 @@ class ImagePreparationPipeline(ImageUpscalePipeline):
             command += ['-vf', 'format=rgb48le,lut3d=file=prep.cube:interp=tetrahedral']
         command += ['-frames:v','1','-c:v','png','-color_trc','iec61966-2-1',
                     '-color_primaries','bt709',str(target.resolve())]
-        self.log(f'생성용 보정: {self.settings.prep_strength} / 채도 {self.settings.prep_saturation*100:.0f}% / 원본 크기 유지')
+        self.log(f'생성용 보정: {self.adjustments()} / 원본 크기 유지')
         self._run_process(command, cwd=self.work_root)
 
     def _upscale(self, normalized: Path, stage: Path) -> Path:

@@ -7,9 +7,6 @@ import subprocess
 import sys
 import threading
 import time
-import tempfile
-import uuid
-from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from tkinter import (
@@ -32,6 +29,7 @@ from tkinter import (
     ttk,
 )
 from tkinter import filedialog, messagebox, scrolledtext
+from image_adjustments import CONTROLS,ImageAdjustments
 
 from video_upscaler_core import (
     APP_DIR,
@@ -70,8 +68,6 @@ CLEAN_FILTER_DEVICES = {"CPU (기존 방식)": "cpu", "NVIDIA GPU (CUDA)": "cuda
 GLOW_COLORS = {"청색·시안 (기존)": "blue", "적색·주황": "red", "황색·금색": "yellow",
                "보라·자홍": "magenta", "흰색·전체 (밝기 기준)": "all"}
 PREP_STRENGTHS = {"약하게 (분위기 우선)": "light", "보통 (비교 시작값)": "balanced", "강하게 (암부 더 올림)": "strong"}
-PREP_SATURATIONS = {"원본 채도 100%": 1.0, "채도 110%": 1.1, "채도 120%": 1.2,
-                    "채도 95%": .95, "채도 90%": .9}
 PREP_FORMATS = {"PNG 8비트 (생성 입력용)": ('png', False), "PNG 16비트 (보관용)": ('png', True),
                 "JPG": ('jpg', False), "WebP": ('webp', False)}
 OUTPUT_FORMATS = {
@@ -151,7 +147,11 @@ class VideoUpscalerApp:
         self.prep_input = StringVar()
         self.prep_output = StringVar()
         self.prep_strength = StringVar(value='보통 (비교 시작값)')
-        self.prep_saturation = StringVar(value='원본 채도 100%')
+        self.prep_values={key:StringVar(value=str(default)) for key,_,_,_,default,_ in CONTROLS}
+        self.prep_saturation = self.prep_values['saturation']
+        self.prep_editor=None
+        self.prep_strength.trace_add('write',lambda *_:self.prep_values['shadow_lift'].set(
+            str(ImagePreparationPipeline.AMOUNTS[PREP_STRENGTHS[self.prep_strength.get()]]*100)))
         self.prep_format = StringVar(value='PNG 8비트 (생성 입력용)')
         self.prep_overwrite = BooleanVar(value=False)
         self.compare_original = StringVar()
@@ -410,22 +410,32 @@ class VideoUpscalerApp:
         self._file_row(files, '입력 이미지', self.prep_input, self._choose_preparation_file)
         Button(files, text='폴더 일괄 선택', command=self._choose_preparation_folder).pack(anchor='w')
         self._file_row(files, '출력', self.prep_output, self._choose_preparation_output)
-        options = LabelFrame(self.prep_tab, text='암부 밝기·컬러 준비 보정', padx=10, pady=8)
+        options = LabelFrame(self.prep_tab, text='이미지 밝기·톤·컬러 보정 (수치 직접 입력)', padx=10, pady=8)
         options.pack(fill=X, pady=(10,0))
         row = Frame(options)
         row.pack(fill=X)
-        self._option(row, '암부 올림', self.prep_strength, list(PREP_STRENGTHS), menu_width=24)
-        self._option(row, '컬러', self.prep_saturation, list(PREP_SATURATIONS), menu_width=20)
+        self._option(row, '암부 프리셋 (선택 시 수치 입력)', self.prep_strength, list(PREP_STRENGTHS), menu_width=24)
+        for value in (90,100,110,120):
+            Button(row,text=f'채도 {value}%',command=lambda v=value:self.prep_saturation.set(str(v))).pack(side=LEFT,padx=2)
+        numeric=Frame(options);numeric.pack(fill=X,pady=5)
+        for index,(key,label,low,high,default,step) in enumerate(CONTROLS):
+            block=Frame(numeric);block.grid(row=index//3,column=index%3,sticky='ew',padx=5,pady=3)
+            Label(block,text=label).pack(side=LEFT)
+            Entry(block,textvariable=self.prep_values[key],width=8).pack(side=RIGHT)
+        for column in range(3):numeric.columnconfigure(column,weight=1)
         row2 = Frame(options)
         row2.pack(fill=X, pady=5)
         self._option(row2, '출력 형식', self.prep_format, list(PREP_FORMATS), menu_width=28)
-        Button(row2, text='미리보기 (왼쪽 원본 / 오른쪽 보정)', command=self._preview_preparation).pack(side=LEFT)
+        Button(row2, text='큰 실시간 미리보기 / 슬라이더 보정', command=self._preview_preparation).pack(side=LEFT)
+        Button(row2,text='기본값',command=self._reset_preparation).pack(side=LEFT,padx=4)
+        Button(row2,text='원본값',command=lambda:self._reset_preparation(False)).pack(side=LEFT)
         Checkbutton(options, text='기존 결과 덮어쓰기', variable=self.prep_overwrite).pack(anchor='w')
         Label(options, text=(
-            '어두운 영역을 완만하게 올리고 밝은 부분은 덜 바꿉니다. 첫·끝 프레임은 같은 설정으로 보정하세요.\n'
+            '노출·명도·대비·감마·하이라이트·그림자·흰색·검정·채도·색온도·틴트를 수치로 조절합니다.\n'
             'sRGB/SDR 이미지용입니다. HDR·광색역은 먼저 sRGB로 변환하세요. PNG/WebP는 투명도를 유지합니다.\n'
             'Seedance 생성 노이즈 방지를 보장하지 않습니다. 장면이 밝아지므로 약/보통부터 A/B 생성 비교하세요.\n'
-            '폴더 미리보기는 첫 이미지만, PNG 8비트 기준입니다. JPG/WebP 저장 품질은 최고 품질입니다.'
+            '큰 미리보기에서 슬라이더/수치를 바꾸면 자동 갱신됩니다. 폴더는 첫 이미지, SDR 8비트 미리보기입니다.\n'
+            '명도 등 ±100 / 노출 ±3EV / 감마 0.2~3 (>1 밝게) / 채도 0~200% / 암부 올림 0~30%. 저장은 원본 크기입니다.'
         ), justify=LEFT, anchor='w', fg='#666666').pack(fill=X, pady=7)
 
     def _build_comparison_tab(self) -> None:
@@ -545,44 +555,25 @@ class VideoUpscalerApp:
         return ImageUpscaleSettings(input_path=self.prep_input.get().strip(), output_path=self.prep_output.get().strip(),
             scale=1, backend='prep', output_format=output_format, quality=96, overwrite=self.prep_overwrite.get(),
             prep_strength=PREP_STRENGTHS[self.prep_strength.get()],
-            prep_saturation=PREP_SATURATIONS[self.prep_saturation.get()], prep_png16=sixteen)
+            prep_adjustments=self._preparation_adjustments(),prep_png16=sixteen)
+
+    def _preparation_adjustments(self):
+        try:params=ImageAdjustments(**{key:float(variable.get()) for key,variable in self.prep_values.items()})
+        except ValueError:raise ValueError('보정값에는 유효한 숫자를 입력하세요.') from None
+        return params.validate()
+
+    def _reset_preparation(self,generation=True):
+        params=ImageAdjustments(shadow_lift=8 if generation else 0)
+        for key,variable in self.prep_values.items():variable.set(str(getattr(params,key)))
 
     def _preview_preparation(self) -> None:
-        if self.worker and self.worker.is_alive():
-            return
         if not self.prep_input.get().strip() or not Path(self.prep_input.get()).exists():
             messagebox.showerror('입력 없음', '미리 볼 이미지 또는 폴더를 선택하세요.')
             return
-        settings = self._preparation_settings()
-        self.cancel_event.clear()
-        self.progress_value.set(0)
-        self.run_button.config(state='disabled')
-        self.stop_button.config(state='normal')
-        self.status_text.set('생성용 보정 미리보기 준비 중')
-        def worker():
-            try:
-                inputs = ImagePreparationPipeline(settings)._collect_inputs()
-                if not inputs:
-                    raise PipelineError('미리 볼 지원 이미지가 없습니다.')
-                preview = USER_DATA_DIR/'previews'/f'seedprep_{uuid.uuid4().hex}.png'
-                with tempfile.TemporaryDirectory(prefix='seedprep_preview_') as temp:
-                    temp_settings = replace(settings, input_path=str(inputs[0]), output_path=str(Path(temp)/'corrected.png'),
-                                            output_format='png', prep_png16=False, overwrite=True)
-                    self.pipeline = ImagePreparationPipeline(temp_settings,
-                        lambda m: self.events.put(('log',m)),
-                        lambda v,m: self.events.put(('progress',(v,m))), self.cancel_event)
-                    result = self.pipeline.run()[0]
-                    self.pipeline.make_preview(inputs[0], result, preview)
-                self.events.put(('prep_preview', str(preview)))
-            except PipelineCancelled as exc:
-                self.events.put(('cancelled',str(exc)))
-            except Exception as exc:
-                self.events.put(('error',str(exc)))
-            finally:
-                self.pipeline = None
-        self.worker = threading.Thread(target=worker,daemon=True)
-        self._begin_timing()
-        self.worker.start()
+        if self.prep_editor and not self.prep_editor.closed:
+            self.prep_editor.window.deiconify();self.prep_editor.window.lift();self.prep_editor.schedule(0);return
+        from preparation_preview import PreparationPreview
+        self.prep_editor=PreparationPreview(self)
 
     def _build_clean_tab(self) -> None:
         files = LabelFrame(self.clean_tab, text="클린 처리할 영상", padx=10, pady=8)
@@ -1035,12 +1026,16 @@ class VideoUpscalerApp:
         if not raw_output.strip():
             messagebox.showerror("출력 경로 없음", "결과 이미지 경로를 선택해 주세요.")
             return
+        if prep_only:
+            try:prep_settings=self._preparation_settings()
+            except (ValueError,KeyError) as exc:
+                messagebox.showerror('보정값 오류',str(exc));return
         self.cancel_event.clear()
         self.progress_value.set(0)
         self.run_button.config(state="disabled")
         self.stop_button.config(state="normal")
         self.status_text.set("이미지 작업 준비 중")
-        settings = self._preparation_settings() if prep_only else (ImageUpscaleSettings(
+        settings = prep_settings if prep_only else (ImageUpscaleSettings(
             input_path=str(source), output_path=raw_output.strip(), scale=1, backend="denoise",
             denoise=DENOISE_MODES[self.denoise_image_strength.get()],
             output_format=IMAGE_OUTPUT_FORMATS[self.denoise_image_format.get()],
@@ -1399,6 +1394,7 @@ class VideoUpscalerApp:
         for viewer in self.comparison_windows:
             if not viewer.closed:
                 viewer.close()
+        if self.prep_editor and not self.prep_editor.closed:self.prep_editor.close()
         self.root.destroy()
 
 
