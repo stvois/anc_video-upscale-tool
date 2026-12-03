@@ -12,8 +12,8 @@ AI Video & Image Upscaler - Portable
 - 파일을 이동/복사하거나 자동 처리하지 않습니다. 출력 확인 후 처리 시작. 처리 중 입력 변경은 막습니다.
 
 처음 사용자 매뉴얼:
-- docs\USER_MANUAL_KO.pdf: 보기·인쇄용 14쪽 안내서.
-- docs\USER_MANUAL_KO.html: 브라우저에서 목차를 눌러 보는 오프라인 안내서.
+- docs\USER_MANUAL_KO.pdf: 탭별 사용 매뉴얼, 보기·인쇄용 19쪽 안내서.
+- docs\USER_MANUAL_KO.html: 기존 브라우저용 오프라인 참고 안내서 (PDF와 구성 다름).
 - 실행부터 업스케일, 노이즈 제거, 이미지 보정/프리셋, 비교 기능과 문제 해결을 설명합니다.
 
 영상 시작 기본값: 일반 AI / 애니메이션 / 노이즈 끔 / 2배 / 원본 70% / ProRes 422 LT MOV.
