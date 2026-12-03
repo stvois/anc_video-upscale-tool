@@ -209,6 +209,18 @@ class VideoUpscalerApp:
         self.file_drop=WindowsFileDrop(self.root,self._handle_file_drop)
         if self.file_drop.error:self._append_log('파일 드래그 등록 실패: '+self.file_drop.error)
 
+    def _open_manual(self) -> None:
+        # Prefer the portable folder's manual so it can be updated independently.
+        candidates = [base / 'docs' / 'USER_MANUAL_KO.pdf' for base in (APP_DIR, RESOURCE_DIR)]
+        manual = next((path for path in candidates if path.is_file()), None)
+        if manual is None:
+            messagebox.showerror('사용 매뉴얼', '매뉴얼 PDF를 찾을 수 없습니다.\n프로그램 폴더의 docs에 USER_MANUAL_KO.pdf를 넣어 주세요.', parent=self.root)
+            return
+        try:
+            os.startfile(str(manual))
+        except OSError as exc:
+            messagebox.showerror('사용 매뉴얼', f'PDF를 열 수 없습니다. PDF 뷰어 연결을 확인해 주세요.\n\n{exc}', parent=self.root)
+
     def _build_ui(self) -> None:
         outer = Frame(self.root, padx=14, pady=12)
         outer.pack(fill=BOTH, expand=True)
@@ -218,6 +230,8 @@ class VideoUpscalerApp:
         Label(title_row, text="AI 영상 클린·업스케일러", font=("Malgun Gothic", 17, "bold")).pack(side=LEFT)
         Button(title_row, text="AI 엔진 설치", command=self._install_engines, width=14).pack(side=RIGHT)
         Button(title_row, text="고정밀 엔진 설치", command=lambda: self._install_engines(True), width=16).pack(side=RIGHT)
+        self.manual_button = Button(title_row, text="사용 매뉴얼", command=self._open_manual, width=12)
+        self.manual_button.pack(side=RIGHT, padx=(0, 6))
         Label(outer, textvariable=self.engine_text, anchor="w", fg="#555555").pack(fill=X, pady=(2, 10))
         Label(outer,text='탐색기 파일/폴더를 이 창에 끌어놓으면 현재 탭에 입력됩니다. 비교 탭은 A/B 파일 2개도 지원합니다.',
               anchor='w',fg='#2f5d80').pack(fill=X,pady=(0,5))

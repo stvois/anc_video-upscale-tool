@@ -41,6 +41,7 @@ try {
         --name "VideoUpscaler" `
         --manifest "VideoUpscaler.manifest" `
         --copy-metadata "Pillow" `
+        --add-data "docs/USER_MANUAL_KO.pdf;docs" `
         --add-data "setup_video_ai_engines.ps1;." `
         --add-data "setup_precision.ps1;." `
         --add-data "precision_upscale.py;." `
