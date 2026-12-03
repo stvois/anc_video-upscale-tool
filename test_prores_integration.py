@@ -1,5 +1,6 @@
 """Verify the actual MOV codec, profile, pixel format and audio."""
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,39 @@ from video_upscaler_core import (VideoDenoiseSettings, VideoDenoisePipeline,
 
 
 class ProResTests(unittest.TestCase):
+    @unittest.skipUnless(find_ffmpeg(), 'FFmpeg required')
+    def test_quality_encoding_reduces_flat_animation_size_with_small_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / 'gradient.mkv'
+            subprocess.run([find_ffmpeg(), '-v', 'error', '-f', 'lavfi', '-i',
+                "nullsrc=s=640x360:r=24:d=0.5,format=yuv422p10le,"
+                "geq=lum='64+200*X/W+20*sin(Y/30)+300*between(X,200,202)+300*between(Y,100,102)':cb=512:cr=512",
+                '-c:v', 'ffv1', str(source)], check=True)
+            legacy = root / 'legacy.mov'
+            subprocess.run([find_ffmpeg(), '-v', 'error', '-i', str(source),
+                '-c:v', 'prores_ks', '-profile:v', '1', '-pix_fmt', 'yuv422p10le', str(legacy)], check=True)
+            sizes = []
+            for quality in ('high', 'balanced', 'small'):
+                output = root / f'{quality}.mov'
+                VideoDenoisePipeline(VideoDenoiseSettings(str(source), str(output),
+                    strength='none', codec='prores422', quality=quality)).run()
+                sizes.append(output.stat().st_size)
+                video = json.loads(subprocess.check_output([find_ffprobe(), '-v', 'error',
+                    '-select_streams', 'v:0', '-show_streams', '-of', 'json', str(output)]))['streams'][0]
+                self.assertEqual(video['profile'], 'LT')
+                self.assertEqual(video['pix_fmt'], 'yuv422p10le')
+                self.assertEqual(video['nb_frames'], '12')
+            self.assertLess(sizes[0], legacy.stat().st_size)
+            self.assertGreater(sizes[0], sizes[1])
+            self.assertGreater(sizes[1], sizes[2])
+            comparison = subprocess.run([find_ffmpeg(), '-hide_banner', '-i', str(source),
+                '-i', str(root / 'high.mov'), '-lavfi', 'ssim', '-f', 'null', '-'],
+                capture_output=True, text=True, check=True)
+            similarity = float(re.search(r'All:([\d.]+)', comparison.stderr).group(1))
+            self.assertGreater(similarity, 0.9985)
+            print(f'ProRes animation test: legacy {legacy.stat().st_size:,}; qualities {sizes}; SSIM {similarity:.6f}')
+
     def test_gui_default_and_bitrate_lock_use_lt(self):
         from tkinter import Tk
         from video_upscaler_gui import VideoUpscalerApp

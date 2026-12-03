@@ -53,6 +53,14 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 TEXT_SUBTITLE_CODECS = {"ass", "ssa", "subrip", "srt", "mov_text", "text", "webvtt"}
 
 
+def prores_lt_encoder_args(quality: str) -> list[str]:
+    # Quality-based encoding avoids spending the LT frame budget on flat areas.
+    # Q2 favors fine lines/gradients; Q3/Q4 offer progressively smaller files.
+    quantizer = {"high": "2", "balanced": "3", "small": "4"}.get(quality, "2")
+    return ["-c:v", "prores_ks", "-profile:v", "1", "-qscale:v", quantizer,
+            "-pix_fmt", "yuv422p10le", "-tag:v", "apcs"]
+
+
 class PipelineCancelled(RuntimeError):
     pass
 
@@ -929,7 +937,8 @@ class VideoUpscalePipeline:
     def _encoder_args(self) -> list[str]:
         if self.settings.codec == 'prores422':
             # Retain the existing settings key; all ProRes output now uses LT.
-            return ['-c:v', 'prores_ks', '-profile:v', '1', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcs']
+            self.log(f'ProRes 422 LT: 품질 우선 압축 ({self.settings.quality}) / 10비트 4:2:2 / CPU 인코딩')
+            return prores_lt_encoder_args(self.settings.quality)
         if self.settings.preserve_bitrate:
             args = VideoDenoisePipeline(VideoDenoiseSettings(
                 self.settings.input_path, self.settings.output_path,
@@ -1200,8 +1209,8 @@ class VideoDenoisePipeline:
 
     def _encoder_args(self) -> list[str]:
         if self.settings.codec == 'prores422':
-            self.log('ProRes 422 LT: 10비트 4:2:2 LT 프로파일 / CPU 인코딩 / CBR 목표 미적용')
-            return ['-c:v', 'prores_ks', '-profile:v', '1', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcs']
+            self.log(f'ProRes 422 LT: 품질 우선 압축 ({self.settings.quality}) / 10비트 4:2:2 / CPU 인코딩 / CBR 목표 미적용')
+            return prores_lt_encoder_args(self.settings.quality)
         if self.settings.preserve_bitrate:
             return self._bitrate_encoder_args()
         quality = {
