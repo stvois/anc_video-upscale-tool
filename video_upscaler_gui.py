@@ -32,10 +32,12 @@ from tkinter import (
 from tkinter import filedialog, messagebox, scrolledtext
 from image_adjustments import CONTROLS,ImageAdjustments
 from preparation_presets import PreparationPresets
+from windows_file_drop import WindowsFileDrop
 
 from video_upscaler_core import (
     APP_DIR,
     IMAGE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
     ImageUpscalePipeline,
     ImageDenoisePipeline,
     ImagePreparationPipeline,
@@ -204,6 +206,8 @@ class VideoUpscalerApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(100, self._drain_events)
         self._refresh_engine_status()
+        self.file_drop=WindowsFileDrop(self.root,self._handle_file_drop)
+        if self.file_drop.error:self._append_log('파일 드래그 등록 실패: '+self.file_drop.error)
 
     def _build_ui(self) -> None:
         outer = Frame(self.root, padx=14, pady=12)
@@ -215,6 +219,8 @@ class VideoUpscalerApp:
         Button(title_row, text="AI 엔진 설치", command=self._install_engines, width=14).pack(side=RIGHT)
         Button(title_row, text="고정밀 엔진 설치", command=lambda: self._install_engines(True), width=16).pack(side=RIGHT)
         Label(outer, textvariable=self.engine_text, anchor="w", fg="#555555").pack(fill=X, pady=(2, 10))
+        Label(outer,text='탐색기 파일/폴더를 이 창에 끌어놓으면 현재 탭에 입력됩니다. 비교 탭은 A/B 파일 2개도 지원합니다.',
+              anchor='w',fg='#2f5d80').pack(fill=X,pady=(0,5))
 
         self.notebook = ttk.Notebook(outer)
         self.notebook.pack(fill=X)
@@ -448,8 +454,8 @@ class VideoUpscalerApp:
     def _build_comparison_tab(self) -> None:
         files = LabelFrame(self.compare_tab, text='비교할 파일 (A 원본 / B 변환 결과)', padx=10, pady=8)
         files.pack(fill=X)
-        self._file_row(files, 'A 원본', self.compare_original, lambda: self._choose_comparison_file(False))
-        self._file_row(files, 'B 결과', self.compare_result, lambda: self._choose_comparison_file(True))
+        self.compare_original_entry=self._file_row(files, 'A 원본', self.compare_original, lambda: self._choose_comparison_file(False))
+        self.compare_result_entry=self._file_row(files, 'B 결과', self.compare_result, lambda: self._choose_comparison_file(True))
         row = Frame(files); row.pack(fill=X, pady=5)
         self._option(row, '작업 경로', self.compare_job,
             ['영상 업스케일','이미지 업스케일','영상 노이즈 제거','이미지 노이즈 제거','생성용 이미지 보정'], menu_width=24)
@@ -735,12 +741,13 @@ class VideoUpscalerApp:
         elif not any(variable.get() for variable in modes.values()):
             self.clean_filter_device.set('CPU (기존 방식)')
 
-    def _file_row(self, parent: Frame, text: str, variable: StringVar, command) -> None:
+    def _file_row(self, parent: Frame, text: str, variable: StringVar, command) -> Entry:
         row = Frame(parent)
         row.pack(fill=X, pady=3)
         Label(row, text=text, width=11, anchor="w").pack(side=LEFT)
-        Entry(row, textvariable=variable).pack(side=LEFT, fill=X, expand=True)
+        entry=Entry(row, textvariable=variable);entry.pack(side=LEFT, fill=X, expand=True)
         Button(row, text="찾아보기", command=command, width=10).pack(side=RIGHT, padx=(8, 0))
+        return entry
 
     def _option(self, parent: Frame, label: str, variable: StringVar, values: list[str], menu_width: int = 19) -> None:
         block = Frame(parent)
@@ -1317,6 +1324,58 @@ class VideoUpscalerApp:
             target = Path(self.output_path.get()).parent if self.output_path.get() else APP_DIR
         target.mkdir(parents=True, exist_ok=True)
         os.startfile(str(target))
+
+    def _handle_file_drop(self,raw_paths,x=None,y=None,target=None):
+        """Load dropped inputs only; never move files or start processing."""
+        if self.worker and self.worker.is_alive():
+            self.status_text.set('작업 중에는 입력을 바꾸지 않습니다. 완료 또는 중지 후 넣어주세요.')
+            return False
+        parent=self.prep_editor.window if target=='preparation' and self.prep_editor and not self.prep_editor.closed else self.root
+        try:
+            paths=[Path(raw).resolve() for raw in raw_paths]
+            if not paths or any(not path.exists() for path in paths):raise ValueError('존재하는 파일 또는 폴더를 넣어주세요.')
+            tab=str(self.prep_tab) if target=='preparation' else self.notebook.select()
+            def kind(path):
+                return 'image' if path.suffix.lower() in IMAGE_EXTENSIONS else 'video' if path.suffix.lower() in VIDEO_EXTENSIONS else None
+            if tab==str(self.compare_tab):
+                if len(paths)>2 or any(not path.is_file() or not kind(path) for path in paths):
+                    raise ValueError('비교에는 영상 또는 이미지 파일을 1~2개 넣어주세요. 폴더는 지원하지 않습니다.')
+                if len(paths)==2:
+                    if kind(paths[0])!=kind(paths[1]):raise ValueError('비교에는 이미지끼리 또는 영상끼리 넣어주세요.')
+                    self._set_comparison_pair(str(paths[0]),str(paths[1]))
+                else:
+                    widget=self.root.winfo_containing(x,y) if x is not None and y is not None else None
+                    variable=self.compare_original if widget is self.compare_original_entry else self.compare_result if widget is self.compare_result_entry else self.compare_result if self.compare_original.get() else self.compare_original
+                    variable.set(str(paths[0]))
+                self.status_text.set('비교 파일 입력 완료 · A/B를 확인하고 비교 창 열기를 누르세요.')
+                return True
+            if len(paths)!=1:raise ValueError('한 번에 파일 또는 이미지 폴더 하나를 넣어주세요. 여러 이미지는 폴더째 넣을 수 있습니다.')
+            path=paths[0]
+            if tab in (str(self.video_tab),str(self.clean_tab)):
+                if not path.is_file() or kind(path)!='video':raise ValueError('현재 탭에는 영상 파일을 넣어주세요. 이미지는 이미지 작업 탭에서 넣습니다.')
+                if tab==str(self.video_tab):self.load_external_path(str(path))
+                else:
+                    self.clean_input_path.set(str(path))
+                    self.clean_output_path.set(str(path.with_name(f'{path.stem}_clean{self._clean_suffix()}')))
+                    self.clean_info_text.set('영상 정보를 분석하는 중...')
+                    def probe():
+                        try:self.events.put(('clean_probe',probe_video(str(path))))
+                        except Exception as exc:self.events.put(('clean_probe_error',str(exc)))
+                    threading.Thread(target=probe,daemon=True).start()
+            else:
+                if not path.is_dir() and (not path.is_file() or kind(path)!='image'):
+                    raise ValueError('현재 탭에는 이미지 파일 또는 이미지 폴더를 넣어주세요.')
+                if tab==str(self.image_tab):self.load_external_path(str(path))
+                elif tab==str(self.denoise_image_tab):
+                    self.denoise_image_input.set(str(path));self._default_denoise_image_output()
+                elif tab==str(self.prep_tab):
+                    self.prep_input.set(str(path));self._default_preparation_output()
+                else:raise ValueError('작업할 탭을 먼저 선택하세요.')
+            self.status_text.set('드래그 입력 완료 · 출력 위치를 확인하고 처리 시작을 누르세요.')
+            return True
+        except (OSError,ValueError) as exc:
+            messagebox.showerror('파일 드래그 입력',str(exc),parent=parent)
+            return False
 
     def load_external_path(self, raw_path: str) -> None:
         """Load a file/folder supplied by an Explorer drag onto the EXE."""

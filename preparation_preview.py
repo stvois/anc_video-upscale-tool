@@ -11,6 +11,7 @@ from tkinter import ttk
 from PIL import Image,ImageTk
 from image_adjustments import CONTROLS,ImageAdjustments,preview_lut
 from comparison_widgets import dark_comparison
+from windows_file_drop import WindowsFileDrop
 from video_upscaler_core import IMAGE_EXTENSIONS,ImagePreparationPipeline,ImageUpscaleSettings,PipelineError
 
 
@@ -81,7 +82,7 @@ class PreparationPreview:
         ttk.Button(sidebar,text='원본값 (보정 끔)',command=lambda:app._reset_preparation(False)).pack(fill='x',pady=2)
         ttk.Button(sidebar,text='생성용 기본값 (암부 8%)',command=app._reset_preparation).pack(fill='x',pady=2)
         ttk.Button(sidebar,text='현재 값으로 저장 / 폴더 일괄 처리',command=lambda:app._start_image(prep_only=True)).pack(fill='x',pady=(8,2))
-        ttk.Label(sidebar,text='저장 위치·형식은 본창 설정 사용\n첫·끝 프레임은 같은 수치를 적용하세요.\n감마 > 1: 중간톤 밝게 / < 1: 어둡게\n미리보기: SDR 8비트, 긴 변 최대 2048px\n저장: 원본 크기, PNG 16비트 선택 가능',justify='left',wraplength=310).pack(anchor='w',pady=5)
+        ttk.Label(sidebar,text='다음 이미지/폴더를 이 창에 끌어넣으세요.\n저장 위치·형식은 본창 설정 사용\n첫·끝 프레임은 같은 수치를 적용하세요.\n감마 > 1: 중간톤 밝게 / < 1: 어둡게\n미리보기: SDR 8비트, 긴 변 최대 2048px\n저장: 원본 크기, PNG 16비트 선택 가능',justify='left',wraplength=310).pack(anchor='w',pady=5)
         area=ttk.Frame(outer);area.pack(side='left',fill='both',expand=True)
         ttk.Label(area,textvariable=self.source_label,wraplength=1050).pack(fill='x')
         toolbar=ttk.Frame(area);toolbar.pack(fill='x',pady=6)
@@ -118,6 +119,7 @@ class PreparationPreview:
         self.traces.append((app.prep_input,app.prep_input.trace_add('write',lambda *_:self.source_changed())))
         self.window.protocol('WM_DELETE_WINDOW',self.close)
         dark_comparison(self.window)
+        self.file_drop=WindowsFileDrop(self.window,lambda paths,x,y:app._handle_file_drop(paths,x,y,target='preparation'))
         self.thread=threading.Thread(target=self.worker,daemon=True);self.thread.start()
         self.poll=self.window.after(20,self.tick);self.schedule(0)
 
@@ -310,6 +312,7 @@ class PreparationPreview:
 
     def close(self):
         if self.closed:return
+        self.file_drop.close()
         with self.condition:
             self.closed=True;self.request=None
             if self.process and self.process.poll() is None:self.process.terminate()
