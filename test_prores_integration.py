@@ -17,6 +17,11 @@ class ProResTests(unittest.TestCase):
         try:
             app=VideoUpscalerApp(root)
             self.assertEqual(app.output_format.get(),'MOV Apple ProRes 422 LT (편집용)')
+            self.assertEqual(app.clean_codec.get(),'MOV Apple ProRes 422 LT')
+            self.assertEqual(app._clean_suffix(),'.mov')
+            self.assertEqual(app._clean_settings().codec,'prores422')
+            self.assertEqual(str(app.clean_bitrate_check.cget('state')),'disabled')
+            self.assertEqual(str(app.clean_bitrate_entry.cget('state')),'disabled')
             self.assertEqual(app._settings().codec,'prores422')
             for variable in (app.output_format,app.clean_codec):
                 variable.set('MP4 H.264 (호환성 우선)' if variable is app.output_format else 'H.264 (호환성 우선)')

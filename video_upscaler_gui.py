@@ -170,7 +170,7 @@ class VideoUpscalerApp:
         self.clean_output_path = StringVar()
         self.clean_strength = StringVar(value="균형 (클린 영상 권장)")
         self.clean_deband = BooleanVar(value=False)
-        self.clean_codec = StringVar(value="H.265 10비트 (권장)")
+        self.clean_codec = StringVar(value="MOV Apple ProRes 422 LT")
         self.clean_quality = StringVar(value="고화질 / 큰 용량")
         self.clean_preserve_bitrate = BooleanVar(value=False)
         self.clean_minimum_mbps = StringVar(value="0")
