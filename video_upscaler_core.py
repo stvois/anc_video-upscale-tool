@@ -482,7 +482,7 @@ class VideoUpscalePipeline:
         if source.resolve() == output.resolve():
             raise PipelineError("입력 파일과 출력 파일은 같을 수 없습니다.")
         if self.settings.codec == 'prores422' and output.suffix.lower() != '.mov':
-            raise PipelineError('ProRes 422 출력은 .mov 경로를 선택하세요.')
+            raise PipelineError('ProRes 422 LT 출력은 .mov 경로를 선택하세요.')
         if self.settings.scale not in {2, 4}:
             raise PipelineError("확대 배율은 2배 또는 4배여야 합니다.")
         if not 0 <= self.settings.minimum_mbps <= 1000:
@@ -497,7 +497,7 @@ class VideoUpscalePipeline:
             if not (USER_DATA_DIR / "precision/Scripts/python.exe").is_file():
                 raise PipelineError("고정밀 엔진이 없습니다. '고정밀 엔진 설치'를 먼저 실행하세요. Python 3.10이 필요합니다.")
             if self.settings.codec not in {"h265_10", "prores422"}:
-                raise PipelineError("고정밀 AI는 H.265 10비트 또는 ProRes 422 출력 형식을 선택하세요.")
+                raise PipelineError("고정밀 AI는 H.265 10비트 또는 ProRes 422 LT 출력 형식을 선택하세요.")
             model = "realesr-animevideov3" if self.settings.content_mode == "anime" else "RealESRGAN_x4plus"
             if not (USER_DATA_DIR / "precision/models" / f"{model}.pth").is_file():
                 raise PipelineError("고정밀 모델이 없습니다. 고정밀 엔진 설치를 완료해 주세요.")
@@ -928,7 +928,8 @@ class VideoUpscalePipeline:
 
     def _encoder_args(self) -> list[str]:
         if self.settings.codec == 'prores422':
-            return ['-c:v', 'prores_ks', '-profile:v', '2', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcn']
+            # Retain the existing settings key; all ProRes output now uses LT.
+            return ['-c:v', 'prores_ks', '-profile:v', '1', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcs']
         if self.settings.preserve_bitrate:
             args = VideoDenoisePipeline(VideoDenoiseSettings(
                 self.settings.input_path, self.settings.output_path,
@@ -1087,7 +1088,7 @@ class VideoDenoisePipeline:
         if self.settings.codec not in {"h264", "h265", "prores422"}:
             raise PipelineError("지원하지 않는 영상 코덱입니다.")
         if self.settings.codec == 'prores422' and output.suffix.lower() != '.mov':
-            raise PipelineError('ProRes 422 출력은 .mov 경로를 선택하세요.')
+            raise PipelineError('ProRes 422 LT 출력은 .mov 경로를 선택하세요.')
         if self.settings.strength == 'none' and any((self.settings.shadow_only, self.settings.glow_only, self.settings.combined_clean, self.settings.deband)):
             raise PipelineError('형식 변환만 하려면 암부·발광부·통합·밴딩 옵션을 모두 꺼주세요.')
         if not 0 <= self.settings.minimum_mbps <= 1000:
@@ -1199,8 +1200,8 @@ class VideoDenoisePipeline:
 
     def _encoder_args(self) -> list[str]:
         if self.settings.codec == 'prores422':
-            self.log('ProRes 422: 10비트 4:2:2 표준 프로파일 / CPU 인코딩 / CBR 목표 미적용')
-            return ['-c:v', 'prores_ks', '-profile:v', '2', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcn']
+            self.log('ProRes 422 LT: 10비트 4:2:2 LT 프로파일 / CPU 인코딩 / CBR 목표 미적용')
+            return ['-c:v', 'prores_ks', '-profile:v', '1', '-pix_fmt', 'yuv422p10le', '-tag:v', 'apcs']
         if self.settings.preserve_bitrate:
             return self._bitrate_encoder_args()
         quality = {

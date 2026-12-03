@@ -37,7 +37,7 @@ page('처음 사용하는 업스케일러 사용 안내',
         (5,'이미지 확대와 투명 배경','image'),(6,'영상 노이즈 제거','clean-video'),(7,'이미지 노이즈 제거','clean-image'),
         (8,'생성용 이미지 보정 시작','prepare'),(9,'보정 수치 읽는 법','tone'),(10,'첫·끝 프레임과 프리셋','presets'),
         (11,'원본과 결과 비교','compare'),(12,'비교 구간과 단축키','keys'),(13,'문제 해결','trouble'),(14,'다른 컴퓨터와 핵심 용어','move')])+'</nav>'+
-    p('2026년 12월 1일 프로그램 기능 기준 · Windows 포터블 버전을 중심으로 설명합니다. 화면 예시에는 설명용 이미지와 경로를 사용했습니다.','small'), 'start')
+    p('2026년 12월 3일 프로그램 기능 기준 · Windows 포터블 버전을 중심으로 설명합니다. 화면 예시에는 설명용 이미지와 경로를 사용했습니다.','small'), 'start')
 
 page('압축을 풀고 처음 실행하기',
     steps([
@@ -67,7 +67,7 @@ page('영상 한 개를 2배로 확대하기',
     ])+
     table(['옵션','처음 사용할 값'],[
         ('확대 / 영상 종류','2배 / 애니메이션·일러스트'),('처리 방식 / 노이즈 제거','AI (Real-ESRGAN) / 사용 안 함'),
-        ('원본 보존 / 출력','원본 70% (형태 우선) / MOV Apple ProRes 422 (편집용)')],[30,70])+
+        ('원본 보존 / 출력','원본 70% (형태 우선) / MOV Apple ProRes 422 LT (편집용)')],[30,70])+
     note('2배는 <b>가로와 세로가 각각 2배</b>입니다. 1920×1080은 3840×2160이 되고 픽셀 수는 4배가 됩니다. 진행 중 완료 예상 시각은 변할 수 있으며, 실제 완료 시각과 총 소요 시간은 완료 후 표시됩니다.'), 'video')
 
 page('처리 방식과 출력 형식 고르기',
@@ -80,7 +80,7 @@ page('처리 방식과 출력 형식 고르기',
         ('고정밀 AI 스트리밍 고속','NVIDIA FP16, PNG 프레임 저장 없이 처리. 10비트 출력 경로를 사용하며 이어하기 캐시는 지원하지 않습니다.')],[34,66])+
     p('고속·스트리밍 방식에서는 노이즈 제거와 RIFE 보간을 끈 상태로 사용합니다. FP16은 AI 계산 정밀도를 뜻하며 “16비트 영상 파일”이라는 뜻은 아닙니다.','small')+
     table(['출력','어울리는 용도'],[
-        ('MOV Apple ProRes 422','편집용. 10비트 4:2:2, CPU 인코딩, 파일이 큽니다. 압축 품질 메뉴와 비트레이트 유지 옵션은 적용하지 않습니다.'),
+        ('MOV Apple ProRes 422 LT','편집용. 10비트 4:2:2, CPU 인코딩. 기존 표준 422보다 작지만 H.265보다 클 수 있습니다. 압축 품질 메뉴와 비트레이트 유지 옵션은 적용하지 않습니다.'),
         ('MP4 H.264','호환성을 우선할 때. 전송·일반 재생용으로 선택하기 쉽습니다.'),
         ('MP4 또는 MKV H.265','용량을 줄이는 압축 방식. 재생 기기가 지원하는지 확인합니다. 10비트 항목은 별도로 고릅니다.')],[34,66])+
     note('<b>일반 AI → ProRes를 선택해도 원본 10비트 계조가 복원되지는 않습니다.</b><br>일반 AI의 중간 8비트 제한과 최종 ProRes 파일의 10비트 형식은 서로 다른 문제입니다.')+
@@ -274,7 +274,7 @@ footer{position:absolute;bottom:8mm;left:17mm;right:17mm;display:flex;justify-co
 html='<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI 영상 클린 업스케일러 처음 사용자 매뉴얼</title><style>'+CSS+'</style></head><body><a class="screen-nav" href="#start">목차로</a>'
 for index,(title,body,slug) in enumerate(pages,1):
     tag='h1' if index==1 else 'h2'
-    html+=f'<section class="page" id="{slug}"><header><span>AI 영상 클린·업스케일러</span><span>처음 사용자 매뉴얼 · 2026.12.01</span></header><main><{tag}>{title}</{tag}>{body}</main><footer><span>입력 선택 → 출력 지정 → 처리 → 비교</span><span>{index} / {len(pages)}</span></footer></section>'
+    html+=f'<section class="page" id="{slug}"><header><span>AI 영상 클린·업스케일러</span><span>처음 사용자 매뉴얼 · 2026.12.03</span></header><main><{tag}>{title}</{tag}>{body}</main><footer><span>입력 선택 → 출력 지정 → 처리 → 비교</span><span>{index} / {len(pages)}</span></footer></section>'
 html+='</body></html>'
 (ROOT/'USER_MANUAL_KO.html').write_text(html,encoding='utf-8')
 print(f'Wrote {len(pages)} pages: {ROOT / "USER_MANUAL_KO.html"}')

@@ -73,7 +73,7 @@ PREP_STRENGTHS = {"약하게 (분위기 우선)": "light", "보통 (비교 시�
 PREP_FORMATS = {"PNG 8비트 (생성 입력용)": ('png', False), "PNG 16비트 (보관용)": ('png', True),
                 "JPG": ('jpg', False), "WebP": ('webp', False)}
 OUTPUT_FORMATS = {
-    "MOV Apple ProRes 422 (편집용)": ("prores422", ".mov"),
+    "MOV Apple ProRes 422 LT (편집용)": ("prores422", ".mov"),
     "MP4 H.265 10비트": ("h265_10", ".mp4"),
     "MKV H.265 10비트": ("h265_10", ".mkv"),
     "MP4 H.264 (호환성 우선)": ("h264", ".mp4"),
@@ -91,7 +91,7 @@ CLEAN_STRENGTHS = {
     "균형 (클린 영상 권장)": "balanced",
     "강하게 (심한 노이즈)": "strong",
 }
-CLEAN_CODECS = {"H.265 10비트 (권장)": "h265", "H.264 (호환성 우선)": "h264", "MOV Apple ProRes 422": "prores422"}
+CLEAN_CODECS = {"H.265 10비트 (권장)": "h265", "H.264 (호환성 우선)": "h264", "MOV Apple ProRes 422 LT": "prores422"}
 
 
 class VideoUpscalerApp:
@@ -107,7 +107,7 @@ class VideoUpscalerApp:
         self.content_mode = StringVar(value="애니메이션 / 일러스트")
         self.denoise = StringVar(value="사용 안 함")
         self.backend = StringVar(value="AI (Real-ESRGAN)")
-        self.output_format = StringVar(value="MOV Apple ProRes 422 (편집용)")
+        self.output_format = StringVar(value="MOV Apple ProRes 422 LT (편집용)")
         self.quality = StringVar(value="고화질 / 큰 용량")
         self.upscale_preserve_bitrate = BooleanVar(value=False)
         self.upscale_minimum_mbps = StringVar(value="0")
@@ -291,7 +291,7 @@ class VideoUpscalerApp:
         self._option(row2, "처리 방식", self.backend, list(VIDEO_BACKENDS))
         self._option(row2, "출력 형식", self.output_format, list(OUTPUT_FORMATS), menu_width=25)
         self._option(row2, "압축 품질", self.quality, list(QUALITY_MODES))
-        Label(options, text="ProRes 422: 편집용 MOV · 10비트 4:2:2 · CPU 인코딩 · 비트레이트 자동/파일 큼", fg="#666666", anchor="w").pack(fill=X)
+        Label(options, text="ProRes 422 LT: 편집용 MOV · 10비트 4:2:2 · CPU 인코딩 · 표준 422 대비 용량 감소", fg="#666666", anchor="w").pack(fill=X)
         bitrate_row = Frame(options)
         bitrate_row.pack(fill=X, pady=4)
         self.upscale_bitrate_check = Checkbutton(bitrate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.upscale_preserve_bitrate)
@@ -299,7 +299,7 @@ class VideoUpscalerApp:
         Label(bitrate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
         self.upscale_bitrate_entry = Entry(bitrate_row, textvariable=self.upscale_minimum_mbps, width=7)
         self.upscale_bitrate_entry.pack(side=LEFT)
-        Label(options, text="ProRes 422 MOV: 유지 체크 자동 해제·잠금 / 최소 Mbps 0 고정 — MP4·MKV 선택 시 다시 활성화됩니다.",
+        Label(options, text="ProRes 422 LT MOV: 유지 체크 자동 해제·잠금 / 최소 Mbps 0 고정 — MP4·MKV 선택 시 다시 활성화됩니다.",
               fg="#2f5d80", anchor="w").pack(fill=X)
         Label(options, text="고속/스트리밍: NVIDIA FP16 · 출력 10비트 · 노이즈/RIFE 끔 · 스트리밍은 PNG/이어하기 캐시 없음", fg="#666666", anchor="w").pack(fill=X)
         detail_row = Frame(options)
@@ -670,7 +670,7 @@ class VideoUpscalerApp:
         self._option(row, "제거 강도", self.clean_strength, list(CLEAN_STRENGTHS), menu_width=24)
         self._option(row, "출력 코덱", self.clean_codec, list(CLEAN_CODECS), menu_width=22)
         self._option(row, "압축 품질", self.clean_quality, list(QUALITY_MODES))
-        Label(options, text="ProRes 422: CPU 인코딩 · 비트레이트 자동(유지 체크 시 최소 검사만) · 압축 품질 메뉴 미적용", fg="#666666", anchor="w").pack(fill=X)
+        Label(options, text="ProRes 422 LT: 10비트 4:2:2 · CPU 인코딩 · 표준 422보다 작은 용량 · 압축 품질 메뉴 미적용", fg="#666666", anchor="w").pack(fill=X)
         rate_row = Frame(options)
         rate_row.pack(fill=X, pady=4)
         self.clean_bitrate_check = Checkbutton(rate_row, text="원본 영상 비트레이트 이상 유지 (CBR)", variable=self.clean_preserve_bitrate)
@@ -678,7 +678,7 @@ class VideoUpscalerApp:
         Label(rate_row, text="최소 Mbps (0=원본)").pack(side=LEFT, padx=(12, 4))
         self.clean_bitrate_entry = Entry(rate_row, textvariable=self.clean_minimum_mbps, width=7)
         self.clean_bitrate_entry.pack(side=LEFT)
-        Label(options, text="ProRes 422 MOV: 유지 체크 자동 해제·잠금 / 최소 Mbps 0 고정 — MP4 선택 시 다시 활성화됩니다.",
+        Label(options, text="ProRes 422 LT MOV: 유지 체크 자동 해제·잠금 / 최소 Mbps 0 고정 — MP4 선택 시 다시 활성화됩니다.",
               fg="#2f5d80", anchor="w").pack(fill=X)
         extra = Frame(options)
         extra.pack(fill=X, pady=5)
