@@ -183,7 +183,7 @@ use('clean-video',3,4,5,6,7)
 page('TAB 04','이미지 노이즈 제거','basic','원본 크기를 유지하면서 노이즈 줄이기')
 screen('tab_clean_image.jpg',**capture_layout['tab_clean_image.jpg'])
 use('clean-image',1)
-box('<b>시작값</b><br/>제거 강도 <b>약하게</b> · 저장 품질 <b>최고 품질</b>로 한 장을 시험하세요. 원본 유지 비율을 높이면 형태와 함께 노이즈도 돌아올 수 있습니다.')
+box('<b>시작값</b><br/>제거 강도 <b>강하게</b> · 가는 선 보호 <b>2 px</b> · 저장 품질 <b>최고 품질</b>로 한 장을 시험하세요. 원본 유지 비율을 높이면 형태와 함께 노이즈도 돌아올 수 있습니다.')
 
 page('TAB 04','작업 순서와 결과 관리','advanced')
 use('clean-image',2,3,4,5,6,7,8)

@@ -45,7 +45,7 @@ def parser():
         command = commands.add_parser(action, aliases=['upscale'] if action == 'upscale-video' else [],
                                       help=f'Process {action}; use options for the full schema')
         command.set_defaults(action=action)
-        command.add_argument('--input', required=True)
+        command.add_argument('--input', required=True, **({'nargs': '+'} if action.endswith('-image') else {}), help='File/folder; image actions accept multiple files')
         command.add_argument('--output', required=True)
         command.add_argument('--options-file', help='JSON object of processing options')
         command.add_argument('--overwrite', action='store_true', help='Replace an existing single output file; never the input')
@@ -140,7 +140,7 @@ def main(argv=None):
                     value = getattr(args, key)
                     if value is not None:
                         options[key] = value
-                spec = dict(action=args.action, input=args.input, output=args.output,
+                spec = dict(action=args.action, input=args.input[0] if isinstance(args.input, list) and len(args.input)==1 else args.input, output=args.output,
                             options=options, overwrite=args.overwrite)
                 base = None
             state = store.submit(spec, base=base)

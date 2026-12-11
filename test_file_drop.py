@@ -103,11 +103,12 @@ class FileDropTests(unittest.TestCase):
         self.assertFalse(app._handle_file_drop([str(self.a)]));self.errors.clear()
         self.assertEqual(app.input_path.get(),before)
         app.notebook.select(app.image_tab)
-        self.assertFalse(app._handle_file_drop([str(self.a),str(self.b)]));self.errors.clear()
+        self.assertTrue(app._handle_file_drop([str(self.a),str(self.b)]));self.errors.clear()
+        self.assertEqual(app.image_selections['image'],(str(self.a),str(self.b)))
         app.worker=SimpleNamespace(is_alive=lambda:True)
         try:self.assertFalse(app._handle_file_drop([str(self.a)]))
         finally:app.worker=None
-        self.assertEqual(app.image_input_path.get(),'')
+        self.assertEqual(app.image_input_path.get(),str(self.a))
 
     def test_drop_on_large_preparation_window_preserves_adjustment_values(self):
         app=self.app;app.prep_input.set(str(self.a));app._default_preparation_output()

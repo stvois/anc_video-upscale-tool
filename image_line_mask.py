@@ -2,7 +2,7 @@
 import math
 
 
-def line_mask_graph(width: int, source='linesrc', output='inverse_line') -> str:
+def line_mask_graph(width: int, source='linesrc', output='inverse_line', pixel_format='gbrp') -> str:
     """Protect narrow bright/dark ridges that continue along a tangent.
 
     Opposing samples reject one-sided edges/broad shading. Five tangent samples
@@ -46,5 +46,5 @@ def line_mask_graph(width: int, source='linesrc', output='inverse_line') -> str:
         current = label
     grow = 'dilation,' * math.ceil(width / 2)
     parts.append(f"[{current}]{grow}gblur=sigma=0.35:steps=1,lut=y='65535-val',"
-                 f'setparams=range=full,format=gbrp[{output}];')
+                 f'setparams=range=full,format={pixel_format}[{output}];')
     return ''.join(parts)

@@ -6,6 +6,7 @@ performed by ffmpeg, Real-ESRGAN-ncnn-vulkan and (optionally)
 RIFE-ncnn-vulkan, so it is easy to run on a normal Windows Python install.
 """
 from __future__ import annotations
+from video_line_protection import protect_video_lines
 from image_adjustments import ImageAdjustments,transform
 from image_denoise_regions import (SATURATION_REGIONS, BRIGHTNESS_REGIONS, validate_regions, region_graph)
 
@@ -124,6 +125,7 @@ class ImageUpscaleSettings:
     saturation_regions: tuple[str, ...] = SATURATION_REGIONS
     brightness_regions: tuple[str, ...] = BRIGHTNESS_REGIONS
     protect_line_width: int = 0
+    input_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,6 +145,7 @@ class VideoDenoiseSettings:
     preserve_bitrate: bool = False
     minimum_mbps: float = 0.0
     glow_color: str = "blue"
+    protect_line_width: int = 0
 
 
 @dataclass
@@ -1097,6 +1100,9 @@ class VideoDenoisePipeline:
             raise PipelineError("입력 영상 파일을 찾을 수 없습니다.")
         if source.resolve() == output.resolve():
             raise PipelineError("입력 파일과 출력 파일은 같을 수 없습니다.")
+        width = self.settings.protect_line_width
+        if not isinstance(width, int) or isinstance(width, bool) or not 0 <= width <= 8:
+            raise PipelineError('가는 선 보호 굵기는 0(끔)~8 px 정수여야 합니다.')
         if self.settings.strength not in self.FILTERS:
             raise PipelineError("지원하지 않는 노이즈 제거 강도입니다.")
         if self.settings.glow_color not in {"blue", "red", "yellow", "magenta", "all"}:
@@ -1439,7 +1445,7 @@ class VideoDenoisePipeline:
             "-i",
             self.settings.input_path,
             "-map",
-            "0:v:0",
+            "[vl_out]" if self.settings.protect_line_width and self.settings.strength != "none" else "0:v:0",
             "-map",
             "0:a?",
         ]
@@ -1450,7 +1456,11 @@ class VideoDenoisePipeline:
             command.extend(["-map", f"0:{stream['index']}"])
         if self.info.subtitle_streams and len(supported_subtitles) < len(self.info.subtitle_streams):
             self.log("주의: MP4와 호환되지 않는 이미지 자막은 제외했습니다.")
-        command.extend(["-vf", self._video_filter()])
+        if self.settings.protect_line_width and self.settings.strength != 'none':
+            self.log(f'가는 선 보호: {self.settings.protect_line_width} px / 16비트 마스크·합성 CPU')
+            command.extend(['-filter_complex', protect_video_lines(self.settings.protect_line_width, self._video_filter())])
+        else:
+            command.extend(["-vf", self._video_filter()])
         command.extend(['-c:a', 'pcm_s24le'] if self.settings.codec == 'prores422' else ["-c:a", "aac", "-b:a", "320k"])
         if supported_subtitles:
             command.extend(["-c:s", "mov_text"])
@@ -1500,7 +1510,7 @@ class VideoDenoisePipeline:
                   '-f', 'rawvideo', 'pipe:1']
         encode = [self.ffmpeg, '-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'rgb48le',
                   '-video_size', f'{width}x{height}', '-framerate', f'{fps:.8f}', '-i', 'pipe:0',
-                  '-i', self.settings.input_path, '-map', '0:v:0', '-map', '1:a?']
+                  '-i', self.settings.input_path, '-map', '[vl_out]' if self.settings.protect_line_width else '0:v:0', '-map', '1:a?']
         subtitles = [s for s in self.info.subtitle_streams if s.get('codec_name') in TEXT_SUBTITLE_CODECS]
         for stream in subtitles:
             encode += ['-map', f"1:{stream['index']}"]
@@ -1508,7 +1518,10 @@ class VideoDenoisePipeline:
             self.log("주의: MP4 비호환 이미지 자막은 제외됩니다.")
         if subtitles:
             encode += ['-c:s', 'mov_text']
-        encode += ['-vf', 'scale=out_color_matrix=bt709:out_range=tv']
+        if self.settings.protect_line_width:
+            encode += ['-filter_complex', protect_video_lines(self.settings.protect_line_width)]
+        else:
+            encode += ['-vf', 'scale=out_color_matrix=bt709:out_range=tv']
         encode += ['-c:a', 'pcm_s24le'] if self.settings.codec == 'prores422' else ['-c:a', 'aac', '-b:a', '320k']
         encode += self._encoder_args()
         encode += ['-map_metadata', '1', '-map_chapters', '1', '-colorspace', 'bt709',
@@ -1599,7 +1612,26 @@ class ImageUpscalePipeline:
                 f"이미지 처리 프로그램 실행이 실패했습니다 (코드 {return_code}).\n" + "\n".join(recent[-20:])
             )
 
+    def is_batch(self) -> bool:
+        return bool(self.settings.input_paths) or Path(self.settings.input_path).is_dir()
+
+    @staticmethod
+    def _unique_targets(targets):
+        seen, result = set(), []
+        for target in targets:
+            candidate, number = target, 2
+            while str(candidate).casefold() in seen:
+                candidate = target.with_name(f'{target.stem}_{number}{target.suffix}')
+                number += 1
+            seen.add(str(candidate).casefold()); result.append(candidate)
+        return result
+
     def _collect_inputs(self) -> list[Path]:
+        if self.settings.input_paths:
+            inputs = list(dict.fromkeys(Path(p).resolve() for p in self.settings.input_paths))
+            if any(not p.is_file() or p.suffix.lower() not in IMAGE_EXTENSIONS for p in inputs):
+                raise PipelineError('선택 목록에는 지원하는 이미지 파일만 넣어주세요.')
+            return inputs
         source = Path(self.settings.input_path)
         if source.is_file():
             return [source]
@@ -1628,17 +1660,20 @@ class ImageUpscalePipeline:
         if self.settings.backend == "ai" and not self.realesrgan:
             raise PipelineError("Real-ESRGAN AI 엔진이 없습니다. 먼저 'AI 엔진 설치'를 실행해 주세요.")
         output = Path(self.settings.output_path)
-        if len(inputs) == 1 and Path(self.settings.input_path).is_file():
+        if not self.is_batch():
             if inputs[0].resolve() == output.resolve():
                 raise PipelineError("입력 이미지와 출력 이미지는 같을 수 없습니다.")
             output.parent.mkdir(parents=True, exist_ok=True)
         else:
             output.mkdir(parents=True, exist_ok=True)
+        originals = {p.resolve() for p in inputs}
+        if any(p.resolve() in originals for p in self._targets(inputs)):
+            raise PipelineError('출력 파일이 입력 이미지를 덮어쓸 수 없습니다.')
         return inputs
 
     def _targets(self, inputs: list[Path]) -> list[Path]:
         source = Path(self.settings.input_path)
-        if source.is_file():
+        if not self.is_batch():
             return [Path(self.settings.output_path)]
         output_dir = Path(self.settings.output_path)
         seen: dict[str, int] = {}
@@ -1649,7 +1684,7 @@ class ImageUpscalePipeline:
             seen[key] = seen.get(key, 0) + 1
             stem = image.stem if seen[key] == 1 else f"{image.stem}_{image.suffix.lstrip('.').lower()}"
             targets.append(output_dir / f"{stem}_upscaled_{self.settings.scale}x{suffix}")
-        return targets
+        return self._unique_targets(targets)
 
     @staticmethod
     def _denoise_filter(level: str) -> str:
@@ -1914,6 +1949,8 @@ class ImageDenoisePipeline(ImageUpscalePipeline):
         return super().validate()
 
     def _collect_inputs(self) -> list[Path]:
+        if self.settings.input_paths:
+            return super()._collect_inputs()
         source = Path(self.settings.input_path)
         if source.is_file():
             return [source]
@@ -1923,11 +1960,11 @@ class ImageDenoisePipeline(ImageUpscalePipeline):
         return []
 
     def _targets(self, inputs: list[Path]) -> list[Path]:
-        if Path(self.settings.input_path).is_file():
+        if not self.is_batch():
             return [Path(self.settings.output_path)]
         # Include original extension to avoid collisions between a.jpg/a.png.
-        return [Path(self.settings.output_path) / f"{p.stem}_{p.suffix[1:].lower()}_clean.{self.settings.output_format}"
-                for p in inputs]
+        return self._unique_targets([Path(self.settings.output_path) / f"{p.stem}_{p.suffix[1:].lower()}_clean.{self.settings.output_format}"
+                for p in inputs])
 
     def _normalize(self, source: Path, target: Path, info: ImageInfo) -> None:
         strength = {"low": 1.5, "medium": 3.0, "high": 5.0}[self.settings.denoise]
@@ -1986,6 +2023,8 @@ class ImagePreparationPipeline(ImageUpscalePipeline):
         return super().validate()
 
     def _collect_inputs(self) -> list[Path]:
+        if self.settings.input_paths:
+            return super()._collect_inputs()
         source = Path(self.settings.input_path)
         if source.is_file():
             return [source]
@@ -1995,11 +2034,11 @@ class ImagePreparationPipeline(ImageUpscalePipeline):
         return []
 
     def _targets(self, inputs: list[Path]) -> list[Path]:
-        if Path(self.settings.input_path).is_file():
+        if not self.is_batch():
             return [Path(self.settings.output_path)]
-        return [Path(self.settings.output_path) /
+        return self._unique_targets([Path(self.settings.output_path) /
                 f'{p.stem}_{p.suffix[1:].lower()}_seedprep_{self.settings.prep_strength}.{self.settings.output_format}'
-                for p in inputs]
+                for p in inputs])
 
     @staticmethod
     def correct_rgb(r: float, g: float, b: float, amount: float, saturation: float) -> tuple[float, float, float]:

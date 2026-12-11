@@ -69,11 +69,11 @@ GUI에서 **채도 영역(고채도·중채도·저채도)**과 **밝기 영역(
 
 원본 유지는 선택 영역 안의 제거 강도를 조절하는 기존 혼합 옵션입니다. 원본 유지 100%는 전체 원본과 같고, 원본 유지 0%는 선택 영역에 제거 결과를 그대로 반영합니다. NVIDIA 모드의 노이즈 필터는 Vulkan GPU, 영역 계산·합성은 CPU에서 실행합니다. 전체 이미지의 노이즈 결과를 계산한 뒤 영역을 합성하므로 작은 영역 선택이 처리 시간 단축을 보장하지는 않습니다. 추가 모델 다운로드는 없습니다. 단일 파일·폴더 작업 모두 지원합니다.
 
-MCP 서버 버전은 1.3.0입니다. 이전 선·광택 보호 옵션은 삭제되었습니다. 기존 클라이언트를 재연결한 뒤 `upscaler_options`에서 두 영역 배열을 확인하세요.
+MCP 서버 버전은 1.4.0입니다. 이전 선·광택 보호 옵션은 삭제되었습니다. 기존 클라이언트를 재연결한 뒤 `upscaler_options`에서 두 영역 배열을 확인하세요.
 
 ## 가는 선 보호 굵기
 
-이미지 노이즈 제거의 **가는 선 보호 굵기**에서 사용 안 함(기본) 또는 **1~8 px**를 선택합니다. 원본 이미지 해상도의 픽셀 기준이며, 비교 창 확대 배율과 무관합니다. 1~3 px부터 비교하세요. 선택한 굵기까지의 좁고 이어진 어두운 선·밝은 선 후보를 찾아 해당 부분의 노이즈 제거를 줄입니다. 선 자체를 새로 그리거나 두껍게 만드는 기능은 아닙니다.
+이미지 노이즈 제거의 **가는 선 보호 굵기**에서 **1~8 px** 또는 사용 안 함을 선택하며 기본은 **2 px**를 선택합니다. 원본 이미지 해상도의 픽셀 기준이며, 비교 창 확대 배율과 무관합니다. 1~3 px부터 비교하세요. 선택한 굵기까지의 좁고 이어진 어두운 선·밝은 선 후보를 찾아 해당 부분의 노이즈 제거를 줄입니다. 선 자체를 새로 그리거나 두껍게 만드는 기능은 아닙니다.
 
 ```powershell
 ./VideoUpscalerCLI.exe denoise-image --input "D:/VideoWork/원본.png" --output "D:/VideoWork/클린.png" --strength high --device nvidia --saturation-regions low --brightness-regions dark --protect-line-width 2
@@ -177,3 +177,22 @@ powershell -ExecutionPolicy Bypass -File ./build_exe.ps1
 ```
 
 기존 전체 빌드는 GUI EXE와 CLI EXE를 함께 만듭니다. CLI만 다시 빌드하려면 PyInstaller/Pillow가 있는 Python으로 `build_cli.ps1`을 실행합니다. 런타임 MCP 처리는 Python 표준 라이브러리만 사용합니다. 공식 MCP Python SDK는 개발 검증에만 사용하며 배포 파일의 의존성이 아닙니다.
+
+
+## 여러 이미지 선택 일괄 처리 / 영상 선 보호 (1.4.0)
+
+이미지 노이즈 제거의 시작 기본값은 **강하게(high) + 가는 선 보호 2 px**입니다.
+영상 노이즈 제거에도 `--protect-line-width 2` / `options.protect_line_width: 2`를 사용할 수 있습니다(기본 2, 0 끔, 최대 8).
+일반·암부·발광부·통합에서 CPU/NVIDIA 필터 모두 지원합니다. 선 마스크와 16비트 합성은 CPU이며, 출력 비트 깊이를 8비트로 낮추지 않습니다. 형식만 변환(strength none)에서는 보호를 적용하지 않습니다. 선 후보를 매 프레임 검사하므로 처리 시간이 늘고 깜빡임이나 일부 노이즈 잔류가 생길 수 있습니다. 짧은 구간부터 비교하세요.
+
+이미지 업스케일·노이즈 제거·생성용 보정은 파일 선택창에서 Ctrl/Shift 다중 선택 또는 여러 파일 드래그를 지원합니다. 선택 개수와 첫 파일이 표시되고 같은 설정을 모든 파일에 적용합니다. 결과는 폴더에 저장하며 이름 충돌은 번호로 구분합니다. 입력란을 직접 바꾸거나 단일 파일·폴더를 새로 선택하면 이전 선택 목록이 해제됩니다.
+
+CLI의 이미지 작업 `--input` 뒤에 여러 경로를 나열하세요. MCP/JSON의 `input`에는 배열을 지정합니다. 기존 단일 경로/폴더 입력도 유지됩니다. 배열 입력은 단 한 장이어도 결과 폴더를 사용합니다. 외부 제어는 새 출력 폴더만 허용하며 전체 성공 후 게시합니다.
+
+```powershell
+./VideoUpscalerCLI.exe denoise-image --input "D:/Images/a.png" "D:/Images/b.png" --output "D:/Images/clean_batch"
+```
+
+```json
+{"action":"denoise-image","input":["D:/Images/a.png","D:/Images/b.png"],"output":"D:/Images/new_clean_batch","options":{"strength":"high","protect_line_width":2}}
+```

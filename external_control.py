@@ -18,7 +18,7 @@ import video_upscaler_core as core
 from image_adjustments import CONTROLS, ImageAdjustments
 from processing_lock import file_lock, processing_lock
 
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 TERMINAL = {'completed', 'failed', 'cancelled'}
 VIDEO_FORMATS = {
     'prores-lt': ('prores422', '.mov'),
@@ -67,14 +67,15 @@ SCHEMAS = {
         'tile_size': number(0, 4096, 0, True)}),
     'denoise-video': obj({**VIDEO, 'format': choice(['prores-lt', 'mp4-h264', 'mp4-h265-10'], 'prores-lt'),
         'strength': choice(['none', 'light', 'balanced', 'strong'], 'balanced'),
+        'protect_line_width': {**number(0, 8, 2, True), 'description': 'Original-frame thin-line width in pixels, 0 off. CPU mask/16-bit merge with CPU or CUDA denoising. Ignored for strength none.'},
         'mode': choice(['general', 'shadow', 'glow', 'combined'], 'general'), 'deband': flag(),
         'filter_device': choice(['auto', 'cpu', 'cuda'], 'auto'),
         'glow_color': choice(['blue', 'red', 'yellow', 'magenta', 'all'], 'blue'), 'preserve': number(0, 100, 0, True)}),
-    'denoise-image': obj({**IMAGE, 'strength': choice(['low', 'medium', 'high'], 'low'),
+    'denoise-image': obj({**IMAGE, 'strength': choice(['low', 'medium', 'high'], 'high'),
         'device': choice(['nvidia', 'cpu'], 'nvidia'), 'preserve': number(0, 100, 0, True),
         'saturation_regions': regions(['low', 'medium', 'high'], 'HSV saturation regions to denoise. Multiple selections are OR. Combined with brightness_regions by AND. All by default.'),
         'brightness_regions': regions(['dark', 'medium', 'bright'], 'Display-luma regions to denoise. Multiple selections are OR. Combined with saturation_regions by AND. All by default.'),
-        'protect_line_width': {**number(0, 8, 0, True),
+        'protect_line_width': {**number(0, 8, 2, True),
             'description': 'Thin-line protection scale in original-image pixels. 0 off; try 1-3. Detects narrow bright/dark strokes with directional continuity; limits denoising on those strokes. CPU mask computation, with CPU or NVIDIA noise filtering. Heuristic, not exact semantic line measurement.'},
         'alpha': choice(['remove', 'preserve'], 'preserve')}),
     'prepare-image': obj({**IMAGE, 'format': choice(['png', 'png16', 'jpg', 'webp'], 'png'),
@@ -82,7 +83,7 @@ SCHEMAS = {
 }
 JOB_SCHEMA = dict(obj({
     'action': {'type': 'string', 'enum': list(SCHEMAS)},
-    'input': {'type': 'string', 'minLength': 1, 'description': 'Local input file or image directory. Use an absolute path in MCP.'},
+    'input': {'anyOf': [{'type': 'string', 'minLength': 1}, {'type': 'array', 'minItems': 1, 'uniqueItems': True, 'items': {'type': 'string', 'minLength': 1}}], 'description': 'Local file, image directory, or explicit image-file list. Lists produce an output directory. Absolute paths required in MCP.'},
     'output': {'type': 'string', 'minLength': 1, 'description': 'New output file or new output directory. Original input is always protected.'},
     'options': {'anyOf': list(SCHEMAS.values()),
                 'description': 'Options for the selected action; call upscaler_options for action-specific defaults.'},
@@ -156,16 +157,27 @@ def validate_job(spec, base=None, absolute=False):
     overwrite = spec.get('overwrite', False)
     if not isinstance(overwrite, bool):
         raise ValueError('overwrite must be boolean')
+    explicit = isinstance(spec.get('input'), list)
+    sources = spec.get('input') if explicit else [spec.get('input')]
+    if not sources or explicit and action.endswith('-video'):
+        raise ValueError('Input lists require at least one image and an image action')
     paths = []
-    for key in ('input', 'output'):
-        value = spec.get(key)
+    for key, value in [('input', item) for item in sources] + [('output', spec.get('output'))]:
         if not isinstance(value, str) or not value.strip() or '\x00' in value:
             raise ValueError(f'{key} must be a nonempty local path')
         path = Path(value).expanduser()
         if absolute and not path.is_absolute():
             raise ValueError(f'MCP requires an absolute {key} path')
         paths.append((Path(base or Path.cwd()) / path).resolve())
-    source, target = paths
+    sources, target = paths[:-1], paths[-1]
+    source = sources[0]
+    if explicit:
+        if len(set(sources)) != len(sources): raise ValueError('Duplicate input images')
+        if any(not p.is_file() or p.suffix.lower() not in core.IMAGE_EXTENSIONS for p in sources):
+            raise ValueError('Every listed input must be a supported image file')
+        if any(p == target or target.exists() and p.samefile(target) for p in sources):
+            raise ValueError('The original input cannot be overwritten')
+    batch = explicit or source.is_dir()
     if not source.exists():
         raise ValueError(f'Input not found: {source}')
     is_video = action.endswith('-video')
@@ -177,7 +189,7 @@ def validate_job(spec, base=None, absolute=False):
         raise ValueError('The original input cannot be overwritten')
     if source.is_dir() and (source in target.parents or target in source.parents):
         raise ValueError('Input and output image directories must be separate, without nesting')
-    if target.exists() and (not overwrite or source.is_dir()):
+    if target.exists() and (not overwrite or batch):
         raise ValueError('Output already exists; use a new path (overwrite is for single files only)')
     if target.exists() and not target.is_file():
         raise ValueError('Output must be a file')
@@ -204,16 +216,16 @@ def validate_job(spec, base=None, absolute=False):
                 options['filter_device'] = 'cuda' if options['mode'] in {'glow', 'combined'} else 'cpu'
             if options['filter_device'] == 'cuda' and options['mode'] == 'general':
                 raise ValueError('CUDA filtering requires shadow, glow or combined mode')
-    elif source.is_file():
+    elif source.is_file() and not batch:
         suffix = '.png' if options['format'] == 'png16' else '.' + options['format']
         if target.suffix.lower() not in ({'.jpg', '.jpeg'} if suffix == '.jpg' else {suffix}):
             raise ValueError(f'Output extension must match {options["format"]}')
-    return {'action': action, 'input': str(source), 'output': str(target), 'options': options, 'overwrite': overwrite}
+    return {'action': action, 'input': [str(p) for p in sources] if explicit else str(source), 'output': str(target), 'options': options, 'overwrite': overwrite}
 
 
 def make_pipeline(spec, output, log, progress, cancel_event):
     action, o = spec['action'], spec['options']
-    common = dict(input_path=spec['input'], output_path=str(output))
+    common = dict(input_path=spec['input'][0] if isinstance(spec['input'], list) else spec['input'], output_path=str(output))
     if action.endswith('-video'):
         codec = VIDEO_FORMATS[o['format']][0]
         if action == 'denoise-video' and codec == 'h265_10':
@@ -230,9 +242,11 @@ def make_pipeline(spec, output, log, progress, cancel_event):
             raise ValueError('Video denoising HEVC is 10-bit; choose mp4-h265-10 or mkv-h265-10')
         settings = core.VideoDenoiseSettings(**common, strength=o['strength'], deband=o['deband'],
             original_keep=o['preserve'], shadow_only=o['mode'] == 'shadow', glow_only=o['mode'] == 'glow',
-            combined_clean=o['mode'] == 'combined', filter_device=o['filter_device'], glow_color=o['glow_color'])
+            combined_clean=o['mode'] == 'combined', filter_device=o['filter_device'], glow_color=o['glow_color'],
+            protect_line_width=o['protect_line_width'])
         cls = core.VideoDenoisePipeline
     else:
+        common.update(input_paths=tuple(spec['input']) if isinstance(spec['input'], list) else ())
         common.update(output_format='png' if o['format'] == 'png16' else o['format'], quality=o['quality'], overwrite=False)
         if action == 'upscale-image':
             settings = core.ImageUpscaleSettings(**common, scale=o['scale'], content_mode=o['model'],
@@ -446,7 +460,7 @@ class JobStore:
                     scratch = Path(scratch).resolve()
                     if scratch.parent != target.parent:
                         raise ValueError('Invalid staging directory')
-                    is_folder = Path(spec['input']).is_dir()
+                    is_folder = isinstance(spec['input'], list) or Path(spec['input']).is_dir()
                     staged = scratch / ('images' if is_folder else target.name)
                     pipeline = make_pipeline(spec, staged, lambda text: event('log', message=text), progress, cancel)
                     results = pipeline.run()

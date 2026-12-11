@@ -145,14 +145,14 @@ class VideoUpscalerApp:
         self.image_info_text = StringVar(value="이미지 파일 또는 폴더를 선택하세요.")
         self.denoise_image_input = StringVar()
         self.denoise_image_output = StringVar()
-        self.denoise_image_strength = StringVar(value="약하게")
+        self.denoise_image_strength = StringVar(value="강하게")
         self.denoise_image_format = StringVar(value="PNG (투명도/무손실)")
         self.denoise_image_quality = StringVar(value="최고 품질")
         self.denoise_image_device = StringVar(value="NVIDIA GPU (Vulkan)")
         self.denoise_image_original = StringVar(value="사용 안 함")
         self.denoise_image_saturation = {value: BooleanVar(value=True) for value in SATURATION_LABELS.values()}
         self.denoise_image_brightness = {value: BooleanVar(value=True) for value in BRIGHTNESS_LABELS.values()}
-        self.denoise_image_line_width = StringVar(value='사용 안 함')
+        self.denoise_image_line_width = StringVar(value='2 px')
         self.denoise_image_overwrite = BooleanVar(value=False)
         self.denoise_image_format.trace_add("write", lambda *_: self._default_denoise_image_output())
         self.prep_input = StringVar()
@@ -177,6 +177,7 @@ class VideoUpscalerApp:
 
         self.clean_input_path = StringVar()
         self.clean_output_path = StringVar()
+        self.clean_line_width = StringVar(value='2 px')
         self.clean_strength = StringVar(value="균형 (클린 영상 권장)")
         self.clean_deband = BooleanVar(value=False)
         self.clean_codec = StringVar(value="MOV Apple ProRes 422 LT")
@@ -198,6 +199,10 @@ class VideoUpscalerApp:
         self.cancel_event = threading.Event()
         self.install_process: subprocess.Popen[str] | None = None
 
+        self.image_selections = {key: () for key in ('image', 'denoise', 'prep')}
+        self.image_selection_counts = {key: StringVar(value='파일 선택: Ctrl/Shift 다중 선택 · 여러 이미지 드래그 가능') for key in self.image_selections}
+        for key, variable in (('image', self.image_input_path), ('denoise', self.denoise_image_input), ('prep', self.prep_input)):
+            variable.trace_add('write', lambda *_, key=key: self._clear_image_selection(key))
         self._build_ui()
         self._sync_bitrate_controls()
         self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self.root.after_idle(self._fit_layout))
@@ -344,6 +349,7 @@ class VideoUpscalerApp:
     def _build_image_tab(self) -> None:
         files = LabelFrame(self.image_tab, text="이미지 파일 / 폴더", padx=10, pady=8)
         files.pack(fill=X)
+        Label(files, textvariable=self.image_selection_counts['image'], fg='#2f5d80', anchor='w').pack(fill=X)
         input_row = Frame(files)
         input_row.pack(fill=X, pady=3)
         Label(input_row, text="입력", width=11, anchor="w").pack(side=LEFT)
@@ -387,6 +393,7 @@ class VideoUpscalerApp:
     def _build_denoise_image_tab(self) -> None:
         files = LabelFrame(self.denoise_image_tab, text="노이즈를 제거할 이미지 / 폴더", padx=10, pady=8)
         files.pack(fill=X)
+        Label(files, textvariable=self.image_selection_counts['denoise'], fg='#2f5d80', anchor='w').pack(fill=X)
         self._file_row(files, "입력", self.denoise_image_input, self._choose_denoise_image_file)
         Button(files, text="폴더 일괄 선택", command=self._choose_denoise_image_folder).pack(anchor="w")
         self._file_row(files, "출력", self.denoise_image_output, self._choose_denoise_image_output)
@@ -425,15 +432,13 @@ class VideoUpscalerApp:
         if raw:
             source = Path(raw)
             suffix = IMAGE_OUTPUT_FORMATS[self.denoise_image_format.get()]
+            if self.image_selections['denoise']:
+                self.denoise_image_output.set(str(source.parent / 'selected_clean')); return
             name = f"{source.name}_clean" if source.is_dir() else f"{source.stem}_clean.{suffix}"
             self.denoise_image_output.set(str(source.with_name(name)))
 
     def _choose_denoise_image_file(self) -> None:
-        path = filedialog.askopenfilename(title="노이즈 제거 이미지 선택",
-            filetypes=[("이미지", "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff")])
-        if path:
-            self.denoise_image_input.set(path)
-            self._default_denoise_image_output()
+        self._choose_image_files('denoise')
 
     def _choose_denoise_image_folder(self) -> None:
         path = filedialog.askdirectory(title="노이즈 제거 이미지 폴더 선택")
@@ -442,7 +447,7 @@ class VideoUpscalerApp:
             self._default_denoise_image_output()
 
     def _choose_denoise_image_output(self) -> None:
-        if Path(self.denoise_image_input.get()).is_dir():
+        if self.image_selections['denoise'] or Path(self.denoise_image_input.get()).is_dir():
             path = filedialog.askdirectory(title="결과 폴더 선택")
         else:
             suffix = IMAGE_OUTPUT_FORMATS[self.denoise_image_format.get()]
@@ -455,6 +460,7 @@ class VideoUpscalerApp:
     def _build_preparation_tab(self) -> None:
         files = LabelFrame(self.prep_tab, text='생성 참조 이미지 / 폴더 (원본 크기 유지)', padx=10, pady=8)
         files.pack(fill=X)
+        Label(files, textvariable=self.image_selection_counts['prep'], fg='#2f5d80', anchor='w').pack(fill=X)
         self._file_row(files, '입력 이미지', self.prep_input, self._choose_preparation_file)
         Button(files, text='폴더 일괄 선택', command=self._choose_preparation_folder).pack(anchor='w')
         self._file_row(files, '출력', self.prep_output, self._choose_preparation_output)
@@ -573,15 +579,13 @@ class VideoUpscalerApp:
         if raw:
             source = Path(raw)
             suffix = PREP_FORMATS[self.prep_format.get()][0]
+            if self.image_selections['prep']:
+                self.prep_output.set(str(source.parent / 'selected_seedprep_results')); return
             name = f'{source.name}_seedprep_results' if source.is_dir() else f'{source.stem}_seedprep_result.{suffix}'
             self.prep_output.set(str(source.with_name(name)))
 
     def _choose_preparation_file(self) -> None:
-        path = filedialog.askopenfilename(title='생성용 보정 이미지 선택',
-            filetypes=[('이미지', '*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff')])
-        if path:
-            self.prep_input.set(path)
-            self._default_preparation_output()
+        self._choose_image_files('prep')
 
     def _choose_preparation_folder(self) -> None:
         path = filedialog.askdirectory(title='같은 설정으로 보정할 참조 이미지 폴더')
@@ -590,7 +594,7 @@ class VideoUpscalerApp:
             self._default_preparation_output()
 
     def _choose_preparation_output(self) -> None:
-        if self.prep_input.get() and Path(self.prep_input.get()).is_dir():
+        if self.image_selections['prep'] or self.prep_input.get() and Path(self.prep_input.get()).is_dir():
             path = filedialog.askdirectory(title='생성용 보정 결과 폴더')
         else:
             suffix = PREP_FORMATS[self.prep_format.get()][0]
@@ -601,7 +605,7 @@ class VideoUpscalerApp:
 
     def _preparation_settings(self) -> ImageUpscaleSettings:
         output_format, sixteen = PREP_FORMATS[self.prep_format.get()]
-        return ImageUpscaleSettings(input_path=self.prep_input.get().strip(), output_path=self.prep_output.get().strip(),
+        return ImageUpscaleSettings(input_path=self.prep_input.get().strip(), input_paths=self.image_selections['prep'], output_path=self.prep_output.get().strip(),
             scale=1, backend='prep', output_format=output_format, quality=96, overwrite=self.prep_overwrite.get(),
             prep_strength=PREP_STRENGTHS[self.prep_strength.get()],
             prep_adjustments=self._preparation_adjustments(),prep_png16=sixteen)
@@ -712,6 +716,9 @@ class VideoUpscalerApp:
         self._option(row, "제거 강도", self.clean_strength, list(CLEAN_STRENGTHS), menu_width=24)
         self._option(row, "출력 코덱", self.clean_codec, list(CLEAN_CODECS), menu_width=22)
         self._option(row, "압축 품질", self.clean_quality, list(QUALITY_MODES))
+        line_row = Frame(options); line_row.pack(fill=X, pady=4)
+        self._option(line_row, '가는 선 보호 굵기', self.clean_line_width, list(LINE_WIDTH_OPTIONS), menu_width=18)
+        Label(line_row, text='원본 px 기준 · CPU/NVIDIA 공통 · 마스크·합성 CPU · 형식만 변환 시 적용 안 함', fg='#666666').pack(side=LEFT)
         Label(options, text="ProRes 422 LT: 10비트 4:2:2 · CPU 인코딩 · 압축 품질 적용 · 가는 선·암부는 고화질 권장", fg="#666666", anchor="w").pack(fill=X)
         rate_row = Frame(options)
         rate_row.pack(fill=X, pady=4)
@@ -962,6 +969,7 @@ class VideoUpscalerApp:
             input_path=self.clean_input_path.get().strip(),
             output_path=self.clean_output_path.get().strip(),
             strength=CLEAN_STRENGTHS[self.clean_strength.get()],
+            protect_line_width=LINE_WIDTH_OPTIONS[self.clean_line_width.get()],
             deband=self.clean_deband.get(),
             codec=codec,
             quality=QUALITY_MODES[self.clean_quality.get()],
@@ -982,28 +990,33 @@ class VideoUpscalerApp:
     def _is_clean_tab(self) -> bool:
         return self.notebook.index(self.notebook.select()) == 2
 
+    def _clear_image_selection(self, key):
+        self.image_selections[key] = ()
+        self.image_selection_counts[key].set('파일 선택: Ctrl/Shift 다중 선택 · 여러 이미지 드래그 가능')
+
+    def _choose_image_files(self, key):
+        paths = filedialog.askopenfilenames(title='이미지 선택 (Ctrl/Shift로 여러 개 선택)',
+            filetypes=[('이미지', '*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff')])
+        if paths:
+            self._set_image_selection(key, paths)
+
+    def _set_image_selection(self, key, paths):
+        paths = tuple(dict.fromkeys(str(Path(p).resolve()) for p in paths))
+        if any(not Path(p).is_file() or Path(p).suffix.lower() not in IMAGE_EXTENSIONS for p in paths):
+            raise ValueError('여러 파일 선택에는 이미지 파일만 넣어주세요.')
+        variable = {'image': self.image_input_path, 'denoise': self.denoise_image_input, 'prep': self.prep_input}[key]
+        variable.set(paths[0])
+        self.image_selections[key] = paths if len(paths) > 1 else ()
+        self.image_selection_counts[key].set(f'선택한 이미지 {len(paths):,}개 · 입력란에는 첫 번째 파일 표시')
+        if key == 'image':
+            self.image_input_kind.set('files' if len(paths)>1 else 'file')
+            self._set_default_image_output()
+            self.image_info_text.set(f'이미지 {len(paths):,}개 선택 · 같은 설정으로 처리')
+        elif key == 'denoise': self._default_denoise_image_output()
+        else: self._default_preparation_output()
+
     def _choose_image_file(self) -> None:
-        path = filedialog.askopenfilename(
-            title="업스케일할 이미지 선택",
-            filetypes=[
-                ("이미지 파일", "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff"),
-                ("모든 파일", "*.*"),
-            ],
-        )
-        if not path:
-            return
-        self.image_input_kind.set("file")
-        self.image_input_path.set(path)
-        self._set_default_image_output()
-        self.image_info_text.set("이미지 정보를 분석하는 중...")
-
-        def worker() -> None:
-            try:
-                self.events.put(("image_probe", probe_image(path)))
-            except Exception as exc:
-                self.events.put(("image_probe_error", str(exc)))
-
-        threading.Thread(target=worker, daemon=True).start()
+        self._choose_image_files('image')
 
     def _choose_image_folder(self) -> None:
         path = filedialog.askdirectory(title="업스케일할 이미지 폴더 선택")
@@ -1029,7 +1042,9 @@ class VideoUpscalerApp:
             return
         source = Path(raw)
         scale = SCALES[self.image_scale.get()]
-        if self.image_input_kind.get() == "folder" or source.is_dir():
+        if self.image_selections['image']:
+            self.image_output_path.set(str(source.parent / f'selected_upscaled_{scale}x'))
+        elif self.image_input_kind.get() == "folder" or source.is_dir():
             self.image_output_path.set(str(source.with_name(f"{source.name}_upscaled_{scale}x")))
         else:
             self.image_output_path.set(str(source.with_name(f"{source.stem}_upscaled_{scale}x{self._image_suffix()}")))
@@ -1041,7 +1056,7 @@ class VideoUpscalerApp:
 
     def _choose_image_output(self) -> None:
         initial = self.image_output_path.get()
-        if self.image_input_kind.get() == "folder":
+        if self.image_selections['image'] or Path(self.image_input_path.get()).is_dir():
             path = filedialog.askdirectory(
                 title="결과 이미지 폴더 선택",
                 initialdir=initial if initial and Path(initial).is_dir() else str(Path(initial).parent) if initial else "",
@@ -1067,6 +1082,7 @@ class VideoUpscalerApp:
     def _image_settings(self) -> ImageUpscaleSettings:
         return ImageUpscaleSettings(
             input_path=self.image_input_path.get().strip(),
+            input_paths=self.image_selections['image'],
             output_path=self.image_output_path.get().strip(),
             scale=SCALES[self.image_scale.get()],
             content_mode=CONTENT_MODES[self.image_content_mode.get()],
@@ -1162,7 +1178,7 @@ class VideoUpscalerApp:
         self.stop_button.config(state="normal")
         self.status_text.set("이미지 작업 준비 중")
         settings = prep_settings if prep_only else (ImageUpscaleSettings(
-            input_path=str(source), output_path=raw_output.strip(), scale=1, backend="denoise",
+            input_path=str(source), input_paths=self.image_selections["denoise"], output_path=raw_output.strip(), scale=1, backend="denoise",
             denoise=DENOISE_MODES[self.denoise_image_strength.get()],
             output_format=IMAGE_OUTPUT_FORMATS[self.denoise_image_format.get()],
             quality=IMAGE_QUALITY[self.denoise_image_quality.get()],
@@ -1195,7 +1211,7 @@ class VideoUpscalerApp:
                         {
                             "results": [str(path) for path in results],
                             "output": settings.output_path,
-                            "batch": Path(settings.input_path).is_dir(),
+                            "batch": bool(settings.input_paths) or Path(settings.input_path).is_dir(),
                             "original": original,
                         },
                     )
@@ -1353,15 +1369,15 @@ class VideoUpscalerApp:
     def _open_output_folder(self) -> None:
         if self.notebook.select() == str(self.prep_tab) and self.prep_output.get():
             output = Path(self.prep_output.get())
-            target = output if Path(self.prep_input.get()).is_dir() else output.parent
+            target = output if self.image_selections['prep'] or Path(self.prep_input.get()).is_dir() else output.parent
         elif self.notebook.select() == str(self.denoise_image_tab) and self.denoise_image_output.get():
             output = Path(self.denoise_image_output.get())
-            target = output if Path(self.denoise_image_input.get()).is_dir() else output.parent
+            target = output if self.image_selections['denoise'] or Path(self.denoise_image_input.get()).is_dir() else output.parent
         elif self._is_clean_tab() and self.clean_output_path.get():
             target = Path(self.clean_output_path.get()).parent
         elif self._is_image_tab() and self.image_output_path.get():
             image_output = Path(self.image_output_path.get())
-            target = image_output if self.image_input_kind.get() == "folder" else image_output.parent
+            target = image_output if self.image_selections['image'] or Path(self.image_input_path.get()).is_dir() else image_output.parent
         else:
             target = Path(self.output_path.get()).parent if self.output_path.get() else APP_DIR
         target.mkdir(parents=True, exist_ok=True)
@@ -1391,7 +1407,12 @@ class VideoUpscalerApp:
                     variable.set(str(paths[0]))
                 self.status_text.set('비교 파일 입력 완료 · A/B를 확인하고 비교 창 열기를 누르세요.')
                 return True
-            if len(paths)!=1:raise ValueError('한 번에 파일 또는 이미지 폴더 하나를 넣어주세요. 여러 이미지는 폴더째 넣을 수 있습니다.')
+            if len(paths)>1:
+                key = {str(self.image_tab): 'image', str(self.denoise_image_tab): 'denoise', str(self.prep_tab): 'prep'}.get(tab)
+                if key is None: raise ValueError('영상 탭에는 영상 파일 하나를 넣어주세요.')
+                self._set_image_selection(key, paths)
+                self.status_text.set(f'이미지 {len(self.image_selections[key])}개 입력 완료 · 출력 폴더를 확인하세요.')
+                return True
             path=paths[0]
             if tab in (str(self.video_tab),str(self.clean_tab)):
                 if not path.is_file() or kind(path)!='video':raise ValueError('현재 탭에는 영상 파일을 넣어주세요. 이미지는 이미지 작업 탭에서 넣습니다.')

@@ -132,7 +132,7 @@ class ImageRegionTests(unittest.TestCase):
             for key,value in app.denoise_image_brightness.items(): value.set(key=='dark')
             app.denoise_image_input.set(str(self.source))
             app.denoise_image_output.set(str(self.root/'gui.png'))
-            self.assertEqual(app.denoise_image_line_width.get(),'사용 안 함')
+            self.assertEqual(app.denoise_image_line_width.get(),'2 px')
             app.denoise_image_line_width.set('2 px')
             with patch('video_upscaler_gui.ImageDenoisePipeline') as factory:
                 factory.return_value.run.return_value=[]

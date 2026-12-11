@@ -1,0 +1,12 @@
+{
+  "action": "denoise-image",
+  "input": [
+    "D:/Images/a.png",
+    "D:/Images/b.png"
+  ],
+  "output": "D:/Images/new_clean_batch",
+  "options": {
+    "strength": "high",
+    "protect_line_width": 2
+  }
+}
