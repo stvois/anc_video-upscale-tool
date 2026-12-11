@@ -114,3 +114,10 @@ Windows 사용자명에 비 ASCII 문자가 있으면 %PUBLIC%\VideoUpscalerAI�
 - 긴 영상은 캐시 때문에 수십~수백 GB의 임시 저장 공간이 필요할 수 있습니다.
 - third_party 폴더에서 제3자 구성요소의 원문 라이선스와 안내문을 확인할 수 있습니다.
 
+
+외부 제어 (GUI 유지):
+- VideoUpscalerCLI.exe: CLI 및 로컬 stdio MCP 서버. Python/Node 별도 설치 불필요.
+- docs\EXTERNAL_CONTROL_KO.md: Claude/Codex 연결과 작업 실행·조회·취소 안내.
+- examples\jobs: 다섯 처리 기능의 JSON 예시. 경로를 실제 파일에 맞게 수정하세요.
+- examples\mcp: 연결 설정 예시. 기존 클라이언트 설정에 필요한 항목만 병합합니다.
+- GUI/외부 처리는 한 번에 하나. 기존 결과는 기본 보호하며 완성된 결과만 게시합니다.

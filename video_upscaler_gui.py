@@ -33,6 +33,7 @@ from tkinter import filedialog, messagebox, scrolledtext
 from image_adjustments import CONTROLS,ImageAdjustments
 from preparation_presets import PreparationPresets
 from windows_file_drop import WindowsFileDrop
+from processing_lock import processing_lock
 
 from video_upscaler_core import (
     APP_DIR,
@@ -1101,7 +1102,8 @@ class VideoUpscalerApp:
         def worker() -> None:
             try:
                 self.pipeline = VideoUpscalePipeline(settings, emit_log, emit_progress, self.cancel_event)
-                result = self.pipeline.run()
+                with processing_lock():
+                    result = self.pipeline.run()
                 self.events.put(('comparison_pair', (settings.input_path,str(result))))
                 self.events.put(("complete", str(result)))
             except PipelineCancelled as exc:
@@ -1158,7 +1160,8 @@ class VideoUpscalerApp:
             try:
                 pipeline_type = ImagePreparationPipeline if prep_only else ImageDenoisePipeline if denoise_only else ImageUpscalePipeline
                 self.pipeline = pipeline_type(settings, emit_log, emit_progress, self.cancel_event)
-                results = self.pipeline.run()
+                with processing_lock():
+                    results = self.pipeline.run()
                 inputs = self.pipeline._collect_inputs() if results else []
                 targets = self.pipeline._targets(inputs) if inputs else []
                 original = next((str(p) for p,t in zip(inputs,targets) if t.resolve()==results[0].resolve()), '') if results else ''
@@ -1216,7 +1219,8 @@ class VideoUpscalerApp:
         def worker() -> None:
             try:
                 self.pipeline = VideoDenoisePipeline(settings, emit_log, emit_progress, self.cancel_event)
-                result = self.pipeline.run()
+                with processing_lock():
+                    result = self.pipeline.run()
                 self.events.put(('comparison_pair', (settings.input_path,str(result))))
                 self.events.put(("clean_complete", str(result)))
             except PipelineCancelled as exc:

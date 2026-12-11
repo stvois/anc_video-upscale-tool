@@ -1,0 +1,13 @@
+{
+  "action": "denoise-video",
+  "input": "C:/VideoWork/input.mp4",
+  "output": "C:/VideoWork/clean.mov",
+  "options": {
+    "mode": "combined",
+    "filter_device": "cuda",
+    "strength": "balanced",
+    "format": "prores-lt",
+    "quality": "high"
+  },
+  "overwrite": false
+}

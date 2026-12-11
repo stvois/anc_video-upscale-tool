@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "video-upscaler": {
+      "command": "C:/VideoUpscaler/VideoUpscalerCLI.exe",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

@@ -200,6 +200,7 @@ def detect_nvidia_gpu() -> str:
     try:
         result = subprocess.run(
             [command, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -224,6 +225,7 @@ def nvenc_available() -> bool:
         result = subprocess.run(
             [
                 ffmpeg,
+                "-nostdin",
                 "-hide_banner",
                 "-loglevel",
                 "error",
@@ -241,6 +243,7 @@ def nvenc_available() -> bool:
                 "null",
                 "-",
             ],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=15,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,

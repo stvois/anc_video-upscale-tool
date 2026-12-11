@@ -1,0 +1,11 @@
+{
+  "action": "denoise-image",
+  "input": "C:/VideoWork/input.png",
+  "output": "C:/VideoWork/clean.png",
+  "options": {
+    "device": "nvidia",
+    "strength": "low",
+    "preserve": 0
+  },
+  "overwrite": false
+}

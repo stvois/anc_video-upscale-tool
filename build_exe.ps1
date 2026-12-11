@@ -65,6 +65,9 @@ try {
     & $Python -c "import sys, shutil; from importlib.metadata import distribution; d=distribution('Pillow'); p=next(p for p in d.files if str(p).endswith('LICENSE')); shutil.copyfile(d.locate_file(p),sys.argv[1])" $PillowLicense
     if ($LASTEXITCODE -ne 0) { throw "Pillow license copy failed." }
 
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ProjectRoot 'build_cli.ps1') -Python $Python
+    if ($LASTEXITCODE -ne 0) { throw 'CLI/MCP EXE build failed.' }
+
     $SizeMB = [math]::Round((Get-Item -LiteralPath $Exe).Length / 1MB, 1)
     Write-Output "[DONE] $Exe ($SizeMB MB)"
 }

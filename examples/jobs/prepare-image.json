@@ -1,0 +1,14 @@
+{
+  "action": "prepare-image",
+  "input": "C:/VideoWork/input.png",
+  "output": "C:/VideoWork/prepared.png",
+  "options": {
+    "adjustments": {
+      "gamma": 1.08,
+      "highlights": -10,
+      "saturation": 110,
+      "shadow_lift": 8
+    }
+  },
+  "overwrite": false
+}

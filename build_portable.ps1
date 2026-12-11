@@ -7,6 +7,7 @@ $DistRoot = Join-Path $ProjectRoot "dist"
 $PortableRoot = Join-Path $DistRoot "VideoUpscaler-Portable"
 $PortableZip = Join-Path $DistRoot "VideoUpscaler-Portable.zip"
 $ExeSource = Join-Path $DistRoot "VideoUpscaler.exe"
+$CliSource = Join-Path $DistRoot 'VideoUpscalerCLI.exe'
 
 function Remove-SafeDirectory {
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$AllowedParent)
@@ -19,7 +20,7 @@ function Remove-SafeDirectory {
     Remove-Item -LiteralPath $ResolvedPath -Recurse -Force
 }
 
-if (-not (Test-Path -LiteralPath $ExeSource)) {
+if (-not (Test-Path -LiteralPath $ExeSource) -or -not (Test-Path -LiteralPath $CliSource)) {
     Write-Output "[INFO] Building VideoUpscaler.exe first."
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ProjectRoot "build_exe.ps1")
     if ($LASTEXITCODE -ne 0) { throw "EXE build failed." }
@@ -57,11 +58,13 @@ Remove-SafeDirectory -Path $PortableRoot -AllowedParent $DistRoot
 New-Item -ItemType Directory -Force -Path $PortableRoot | Out-Null
 
 Copy-Item -LiteralPath $ExeSource -Destination (Join-Path $PortableRoot "VideoUpscaler.exe")
+Copy-Item -LiteralPath $CliSource -Destination $PortableRoot
+Copy-Item -LiteralPath (Join-Path $ProjectRoot 'examples') -Destination $PortableRoot -Recurse
 Copy-Item -LiteralPath (Join-Path $ProjectRoot "PORTABLE_README.txt") -Destination $PortableRoot
 $ManualFolder = Join-Path $ProjectRoot 'docs'
 $ManualDestination = Join-Path $PortableRoot 'docs'
 New-Item -ItemType Directory -Force -Path $ManualDestination | Out-Null
-foreach ($ManualName in @('USER_MANUAL_KO.pdf','USER_MANUAL_KO.html')) {
+foreach ($ManualName in @('USER_MANUAL_KO.pdf','USER_MANUAL_KO.html','EXTERNAL_CONTROL_KO.md')) {
     $ManualSource = Join-Path $ManualFolder $ManualName
     if (Test-Path -LiteralPath $ManualSource) {
         Copy-Item -LiteralPath $ManualSource -Destination $ManualDestination

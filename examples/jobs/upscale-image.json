@@ -1,0 +1,12 @@
+{
+  "action": "upscale-image",
+  "input": "C:/VideoWork/input.png",
+  "output": "C:/VideoWork/upscaled.png",
+  "options": {
+    "model": "anime",
+    "scale": 2,
+    "preserve": 70,
+    "alpha": "remove"
+  },
+  "overwrite": false
+}

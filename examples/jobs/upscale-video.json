@@ -1,0 +1,14 @@
+{
+  "action": "upscale-video",
+  "input": "C:/VideoWork/input.mp4",
+  "output": "C:/VideoWork/upscaled.mov",
+  "options": {
+    "model": "anime",
+    "scale": 2,
+    "denoise": "none",
+    "preserve": 70,
+    "format": "prores-lt",
+    "quality": "high"
+  },
+  "overwrite": false
+}

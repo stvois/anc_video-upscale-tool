@@ -2,6 +2,10 @@
 
 Windows용 로컬 영상·이미지 업스케일링 GUI입니다. Python GUI에서 FFmpeg와 독립 실행형 Real-ESRGAN/RIFE 엔진을 호출합니다. 기본 처리는 별도 Python 패키지 없이 동작하며, 비교 창은 Pillow를 사용합니다. 포터블 EXE에는 Pillow가 포함됩니다.
 
+## CLI와 MCP 외부 제어
+
+기존 GUI는 그대로 유지하며, 포터블의 `VideoUpscalerCLI.exe`로 Claude Code·Claude Desktop·Codex에서 외부 제어할 수 있습니다. 다섯 가지 처리 기능, JSON 설정, 백그라운드 실행, 작업 조회·취소를 지원합니다. 로컬 stdio MCP 서버도 같은 실행 파일에 포함됩니다. [외부 제어 사용법과 연결 설정](docs/EXTERNAL_CONTROL_KO.md)을 참고하세요.
+
 ## 주요 기능
 
 - Real-ESRGAN 기반 2배/4배 AI 업스케일
