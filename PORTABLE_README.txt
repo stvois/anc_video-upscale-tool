@@ -121,3 +121,8 @@ Windows 사용자명에 비 ASCII 문자가 있으면 %PUBLIC%\VideoUpscalerAI�
 - examples\jobs: 다섯 처리 기능의 JSON 예시. 경로를 실제 파일에 맞게 수정하세요.
 - examples\mcp: 연결 설정 예시. 기존 클라이언트 설정에 필요한 항목만 병합합니다.
 - GUI/외부 처리는 한 번에 하나. 기존 결과는 기본 보호하며 완성된 결과만 게시합니다.
+
+이미지 노이즈 제거 - 선·광택 보호:
+- 체크 후 보통 70%부터 비교. 강하게 + 보호 70% + 원본 유지 끔 조합으로 시험하세요. 기본은 끔입니다.
+- NVIDIA Vulkan/CPU 지원. NVIDIA에서는 두 노이즈 필터 GPU, 보호 마스크/합성은 CPU. 추가 모델 불필요.
+- CLI --line-gloss-protect 70 / MCP options.line_gloss_protect=70. 버전 1.1.0.

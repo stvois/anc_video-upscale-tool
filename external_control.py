@@ -18,7 +18,7 @@ import video_upscaler_core as core
 from image_adjustments import CONTROLS, ImageAdjustments
 from processing_lock import file_lock, processing_lock
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 TERMINAL = {'completed', 'failed', 'cancelled'}
 VIDEO_FORMATS = {
     'prores-lt': ('prores422', '.mov'),
@@ -67,6 +67,8 @@ SCHEMAS = {
         'glow_color': choice(['blue', 'red', 'yellow', 'magenta', 'all'], 'blue'), 'preserve': number(0, 100, 0, True)}),
     'denoise-image': obj({**IMAGE, 'strength': choice(['low', 'medium', 'high'], 'low'),
         'device': choice(['nvidia', 'cpu'], 'nvidia'), 'preserve': number(0, 100, 0, True),
+        'line_gloss_protect': {**number(0, 100, 0, True),
+            'description': 'Selective line and soft-gloss protection: 0 off, 70 recommended starting value. Noise filters run on the selected device; mask/blending run on CPU. Not a global raw-original blend.'},
         'alpha': choice(['remove', 'preserve'], 'preserve')}),
     'prepare-image': obj({**IMAGE, 'format': choice(['png', 'png16', 'jpg', 'webp'], 'png'),
         'adjustments': obj({k: number(low, high, default) for k, _, low, high, default, _ in CONTROLS})}),
@@ -225,7 +227,8 @@ def make_pipeline(spec, output, log, progress, cancel_event):
             cls = core.ImageUpscalePipeline
         elif action == 'denoise-image':
             settings = core.ImageUpscaleSettings(**common, scale=1, backend='denoise', denoise=o['strength'],
-                denoise_device=o['device'], detail_preserve=o['preserve'], remove_alpha=o['alpha'] == 'remove')
+                denoise_device=o['device'], detail_preserve=o['preserve'], remove_alpha=o['alpha'] == 'remove',
+                line_gloss_protect=o['line_gloss_protect'])
             cls = core.ImageDenoisePipeline
         else:
             settings = core.ImageUpscaleSettings(**common, scale=1, backend='prep', prep_png16=o['format'] == 'png16',

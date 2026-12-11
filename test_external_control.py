@@ -88,8 +88,10 @@ class ExternalControlTests(unittest.TestCase):
 
     def test_03_denoise_and_16bit_correction(self):
         denoised = self.root / 'clean.png'
-        state = self.cli('denoise-image', '--input', self.image, '--output', denoised, '--device', 'cpu')
+        state = self.cli('denoise-image', '--input', self.image, '--output', denoised, '--device', 'cpu',
+                         '--line-gloss-protect', 70)
         self.assertEqual(state['state'], 'completed', state)
+        self.assertEqual(state['options']['line_gloss_protect'], 70)
         corrected = self.root / '보정.png'
         state = self.cli('prepare-image', '--input', self.image, '--output', corrected, '--format', 'png16',
                          '--adjustments', '{"gamma":1.1,"shadow_lift":0}')

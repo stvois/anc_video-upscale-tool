@@ -69,6 +69,7 @@ VIDEO_BACKENDS = {**BACKENDS, "고정밀 AI (16비트 SDR)": "precision",
 PRECISION_DEVICES = {"자동 (NVIDIA 우선)": "auto", "NVIDIA GPU (CUDA)": "cuda", "CPU": "cpu"}
 ORIGINAL_KEEP = {"사용 안 함": 0, "원본 30%": 30, "원본 50%": 50, "원본 70% (형태 우선)": 70}
 IMAGE_DENOISE_DEVICES = {"NVIDIA GPU (Vulkan)": "nvidia", "CPU": "cpu"}
+LINE_GLOSS_LEVELS = {'약하게 (40%)': 40, '보통 (70%)': 70, '강하게 (100%)': 100}
 CLEAN_FILTER_DEVICES = {"CPU (기존 방식)": "cpu", "NVIDIA GPU (CUDA)": "cuda"}
 GLOW_COLORS = {"청색·시안 (기존)": "blue", "적색·주황": "red", "황색·금색": "yellow",
                "보라·자홍": "magenta", "흰색·전체 (밝기 기준)": "all"}
@@ -147,6 +148,8 @@ class VideoUpscalerApp:
         self.denoise_image_quality = StringVar(value="최고 품질")
         self.denoise_image_device = StringVar(value="NVIDIA GPU (Vulkan)")
         self.denoise_image_original = StringVar(value="사용 안 함")
+        self.denoise_image_protect = BooleanVar(value=False)
+        self.denoise_image_protect_level = StringVar(value='보통 (70%)')
         self.denoise_image_overwrite = BooleanVar(value=False)
         self.denoise_image_format.trace_add("write", lambda *_: self._default_denoise_image_output())
         self.prep_input = StringVar()
@@ -395,6 +398,12 @@ class VideoUpscalerApp:
         extra.pack(fill=X, pady=5)
         self._option(extra, "처리 장치", self.denoise_image_device, list(IMAGE_DENOISE_DEVICES), menu_width=24)
         self._option(extra, "원본 유지", self.denoise_image_original, list(ORIGINAL_KEEP), menu_width=24)
+        protection = Frame(options)
+        protection.pack(fill=X, pady=5)
+        Checkbutton(protection, text='선·광택 보호', variable=self.denoise_image_protect).pack(side=LEFT)
+        self._option(protection, '보호 강도', self.denoise_image_protect_level, list(LINE_GLOSS_LEVELS), menu_width=20)
+        Label(options, text='선·완만한 광택 선택 보존 · 원본 유지와 별도 · NVIDIA: 노이즈 필터 GPU / 보호 합성 CPU',
+              anchor='w', fg='#666666').pack(fill=X)
         Checkbutton(options, text="기존 결과 덮어쓰기", variable=self.denoise_image_overwrite).pack(anchor="w")
         Label(options, text="원본 해상도 유지 · PNG/WebP 투명도 보존 · 강할수록 가는 선도 흐려질 수 있습니다.",
               anchor="w", fg="#666666").pack(fill=X, pady=6)
@@ -1148,6 +1157,7 @@ class VideoUpscalerApp:
             overwrite=self.denoise_image_overwrite.get(),
             denoise_device=IMAGE_DENOISE_DEVICES[self.denoise_image_device.get()],
             detail_preserve=ORIGINAL_KEEP[self.denoise_image_original.get()],
+            line_gloss_protect=LINE_GLOSS_LEVELS[self.denoise_image_protect_level.get()] if self.denoise_image_protect.get() else 0,
         ) if denoise_only else self._image_settings())
 
         def emit_log(message: str) -> None:

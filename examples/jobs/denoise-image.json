@@ -4,8 +4,9 @@
   "output": "C:/VideoWork/clean.png",
   "options": {
     "device": "nvidia",
-    "strength": "low",
-    "preserve": 0
+    "strength": "high",
+    "preserve": 0,
+    "line_gloss_protect": 70
   },
   "overwrite": false
 }
