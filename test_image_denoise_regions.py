@@ -132,6 +132,8 @@ class ImageRegionTests(unittest.TestCase):
             for key,value in app.denoise_image_brightness.items(): value.set(key=='dark')
             app.denoise_image_input.set(str(self.source))
             app.denoise_image_output.set(str(self.root/'gui.png'))
+            self.assertEqual(app.denoise_image_line_width.get(),'사용 안 함')
+            app.denoise_image_line_width.set('2 px')
             with patch('video_upscaler_gui.ImageDenoisePipeline') as factory:
                 factory.return_value.run.return_value=[]
                 app._start_image(denoise_only=True); app.worker.join(timeout=5)
@@ -139,6 +141,7 @@ class ImageRegionTests(unittest.TestCase):
                 settings=factory.call_args.args[0]
                 self.assertEqual(settings.saturation_regions,('low',))
                 self.assertEqual(settings.brightness_regions,('dark',))
+                self.assertEqual(settings.protect_line_width,2)
         finally:
             for timer in root.tk.call('after','info'):root.after_cancel(timer)
             root.destroy()

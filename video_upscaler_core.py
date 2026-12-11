@@ -123,6 +123,7 @@ class ImageUpscaleSettings:
     prep_adjustments: ImageAdjustments | None = None
     saturation_regions: tuple[str, ...] = SATURATION_REGIONS
     brightness_regions: tuple[str, ...] = BRIGHTNESS_REGIONS
+    protect_line_width: int = 0
 
 
 @dataclass(frozen=True)
@@ -1907,6 +1908,9 @@ class ImageDenoisePipeline(ImageUpscalePipeline):
             validate_regions(self.settings.brightness_regions, BRIGHTNESS_REGIONS, '밝기 영역')
         except ValueError as exc:
             raise PipelineError(str(exc)) from exc
+        width = self.settings.protect_line_width
+        if not isinstance(width, int) or isinstance(width, bool) or not 0 <= width <= 8:
+            raise PipelineError('가는 선 보호 굵기는 0(끔)~8 px 정수여야 합니다.')
         return super().validate()
 
     def _collect_inputs(self) -> list[Path]:
@@ -1943,10 +1947,13 @@ class ImageDenoisePipeline(ImageUpscalePipeline):
                  "[a]alphaextract[alpha];[rgb][alpha]alphamerge[out]")
         saturation = validate_regions(self.settings.saturation_regions, SATURATION_REGIONS, '채도 영역')
         brightness = validate_regions(self.settings.brightness_regions, BRIGHTNESS_REGIONS, '밝기 영역')
-        if saturation != SATURATION_REGIONS or brightness != BRIGHTNESS_REGIONS:
-            graph = region_graph(denoise, saturation, brightness, self.settings.detail_preserve)
+        if saturation != SATURATION_REGIONS or brightness != BRIGHTNESS_REGIONS or self.settings.protect_line_width:
+            graph = region_graph(denoise, saturation, brightness, self.settings.detail_preserve,
+                                 self.settings.protect_line_width)
             self.log(f'노이즈 적용 영역: 채도 {", ".join(saturation)} AND 밝기 {", ".join(brightness)}')
             self.log('선택 밖 원본 유지 / 경계 ±5% 부드럽게 / 영역 계산·합성 CPU')
+            if self.settings.protect_line_width:
+                self.log(f'가는 선 보호: 원본 {self.settings.protect_line_width} px 기준 / 8방향 선 후보 검사 CPU')
         command.extend(["-filter_complex", graph, "-map", "[out]"])
         self.log(f"원본 유지: {self.settings.detail_preserve}%")
         command.extend(["-frames:v", "1", "-c:v", "png", str(target)])

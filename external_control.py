@@ -18,7 +18,7 @@ import video_upscaler_core as core
 from image_adjustments import CONTROLS, ImageAdjustments
 from processing_lock import file_lock, processing_lock
 
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 TERMINAL = {'completed', 'failed', 'cancelled'}
 VIDEO_FORMATS = {
     'prores-lt': ('prores422', '.mov'),
@@ -74,6 +74,8 @@ SCHEMAS = {
         'device': choice(['nvidia', 'cpu'], 'nvidia'), 'preserve': number(0, 100, 0, True),
         'saturation_regions': regions(['low', 'medium', 'high'], 'HSV saturation regions to denoise. Multiple selections are OR. Combined with brightness_regions by AND. All by default.'),
         'brightness_regions': regions(['dark', 'medium', 'bright'], 'Display-luma regions to denoise. Multiple selections are OR. Combined with saturation_regions by AND. All by default.'),
+        'protect_line_width': {**number(0, 8, 0, True),
+            'description': 'Thin-line protection scale in original-image pixels. 0 off; try 1-3. Detects narrow bright/dark strokes with directional continuity; limits denoising on those strokes. CPU mask computation, with CPU or NVIDIA noise filtering. Heuristic, not exact semantic line measurement.'},
         'alpha': choice(['remove', 'preserve'], 'preserve')}),
     'prepare-image': obj({**IMAGE, 'format': choice(['png', 'png16', 'jpg', 'webp'], 'png'),
         'adjustments': obj({k: number(low, high, default) for k, _, low, high, default, _ in CONTROLS})}),
@@ -240,7 +242,8 @@ def make_pipeline(spec, output, log, progress, cancel_event):
         elif action == 'denoise-image':
             settings = core.ImageUpscaleSettings(**common, scale=1, backend='denoise', denoise=o['strength'],
                 denoise_device=o['device'], detail_preserve=o['preserve'], remove_alpha=o['alpha'] == 'remove',
-                saturation_regions=tuple(o['saturation_regions']), brightness_regions=tuple(o['brightness_regions']))
+                saturation_regions=tuple(o['saturation_regions']), brightness_regions=tuple(o['brightness_regions']),
+                protect_line_width=o['protect_line_width'])
             cls = core.ImageDenoisePipeline
         else:
             settings = core.ImageUpscaleSettings(**common, scale=1, backend='prep', prep_png16=o['format'] == 'png16',

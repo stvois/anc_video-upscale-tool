@@ -126,4 +126,9 @@ Windows 사용자명에 비 ASCII 문자가 있으면 %PUBLIC%\VideoUpscalerAI�
 - 채도 고/중/저, 밝기 밝음/중간/어두움을 체크. 기본 모두 체크=전체. 각 그룹 최소 한 개 선택.
 - 그룹 안은 합집합(OR), 채도×밝기는 교집합(AND). 선택 밖 원본 유지, 경계는 부드럽게 연결.
 - NVIDIA: 노이즈 GPU, 영역 계산·합성 CPU. 추가 모델 불필요. 선택 영역 안 선도 부드러워질 수 있습니다.
-- CLI --saturation-regions low medium --brightness-regions dark / MCP 두 배열 사용. 버전 1.2.0.
+- CLI --saturation-regions low medium --brightness-regions dark / MCP 두 배열 사용. 버전 1.3.0.
+
+가는 선 보호 굵기:
+- 이미지 노이즈 제거에서 사용 안 함(기본) 또는 원본 1~8 px를 선택. 1~3 px부터 비교.
+- 좁고 이어진 선 후보만 선택 보호. 채도·밝기 영역과 함께 사용. 흐릿하거나 끊어진 선은 놓칠 수 있습니다.
+- CLI --protect-line-width 2 / MCP options.protect_line_width=2. NVIDIA 노이즈 GPU, 선·영역 계산 CPU.

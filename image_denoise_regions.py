@@ -1,4 +1,5 @@
 """HSV-saturation / display-luma masks for selective image denoising."""
+from image_line_mask import line_mask_graph
 
 SATURATION_REGIONS = ('low', 'medium', 'high')
 BRIGHTNESS_REGIONS = ('dark', 'medium', 'bright')
@@ -24,7 +25,7 @@ def _axis_mask(selected, names, variable, lower, upper):
     return '(' + '+'.join(weight for name, weight in zip(names, weights) if name in selected) + ')'
 
 
-def region_graph(denoise_filter, saturation_regions, brightness_regions, original_keep):
+def region_graph(denoise_filter, saturation_regions, brightness_regions, original_keep, protect_line_width=0):
     saturation = _axis_mask(saturation_regions, SATURATION_REGIONS, 'ld(2)', .25, .65)
     brightness = _axis_mask(brightness_regions, BRIGHTNESS_REGIONS, 'ld(3)', .25, .70)
     expression = (
@@ -35,14 +36,19 @@ def region_graph(denoise_filter, saturation_regions, brightness_regions, origina
         f'65535*clip({saturation}*{brightness},0,1)'
     )
     keep = original_keep / 100
+    start = ('[0:v]format=rgba,split=5[work][orig][masksrc][a][linesrc];' if protect_line_width else
+             '[0:v]format=rgba,split=4[work][orig][masksrc][a];')
+    masks = (line_mask_graph(protect_line_width) +
+             "[area_mask][inverse_line]blend=all_expr='A*B/255'[mask];" if protect_line_width else
+             '[area_mask]null[mask];')
     return (
-        '[0:v]format=rgba,split=4[work][orig][masksrc][a];'
+        start +
         f'[work]{denoise_filter},format=rgb24[clean];'
         '[orig]format=rgb24,split=2[base][reference];'
         f"[clean][reference]blend=all_expr='A*{1-keep:.6f}+B*{keep:.6f}',format=gbrp[processed];"
         '[base]format=gbrp[base_rgb];'
         f"[masksrc]format=gbrp16le,geq=r='{expression}':g=0:b=0,"
-        'extractplanes=r,setparams=range=full,format=gbrp[mask];'
+        'extractplanes=r,setparams=range=full,format=gbrp[area_mask];' + masks +
         '[base_rgb][processed][mask]maskedmerge,format=rgb24[rgb];'
         '[a]alphaextract[alpha];[rgb][alpha]alphamerge[out]'
     )

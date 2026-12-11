@@ -11,7 +11,8 @@
     ],
     "brightness_regions": [
       "dark"
-    ]
+    ],
+    "protect_line_width": 2
   },
   "overwrite": false
 }

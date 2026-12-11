@@ -8,6 +8,8 @@ Windows용 로컬 영상·이미지 업스케일링 GUI입니다. Python GUI에�
 
 이미지 노이즈 제거는 **채도 영역(고·중·저)**과 **밝기 영역(밝음·중간·어두움)**을 여러 개 선택할 수 있습니다. 그룹 안은 OR, 두 그룹 사이는 AND이며 모두 체크하면 전체에 적용됩니다. CLI/MCP는 `saturation_regions`와 `brightness_regions` 배열을 사용합니다. NVIDIA Vulkan·CPU를 지원하며 영역 계산·합성은 CPU입니다.
 
+이미지 노이즈 제거의 **가는 선 보호 굵기**(원본 1~8 px)는 채도·밝기 영역 안의 좁고 이어진 선 후보를 보호합니다. CLI/MCP `protect_line_width`를 사용하며 0은 끔입니다. 1~3 px부터 비교하세요.
+
 ## 주요 기능
 
 - Real-ESRGAN 기반 2배/4배 AI 업스케일
