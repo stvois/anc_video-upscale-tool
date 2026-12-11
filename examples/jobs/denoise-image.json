@@ -6,7 +6,12 @@
     "device": "nvidia",
     "strength": "high",
     "preserve": 0,
-    "line_gloss_protect": 70
+    "saturation_regions": [
+      "low"
+    ],
+    "brightness_regions": [
+      "dark"
+    ]
   },
   "overwrite": false
 }

@@ -7,7 +7,7 @@ RIFE-ncnn-vulkan, so it is easy to run on a normal Windows Python install.
 """
 from __future__ import annotations
 from image_adjustments import ImageAdjustments,transform
-from image_detail_protection import protection_graph
+from image_denoise_regions import (SATURATION_REGIONS, BRIGHTNESS_REGIONS, validate_regions, region_graph)
 
 import hashlib
 import json
@@ -121,7 +121,8 @@ class ImageUpscaleSettings:
     prep_png16: bool = False
     remove_alpha: bool = False
     prep_adjustments: ImageAdjustments | None = None
-    line_gloss_protect: int = 0
+    saturation_regions: tuple[str, ...] = SATURATION_REGIONS
+    brightness_regions: tuple[str, ...] = BRIGHTNESS_REGIONS
 
 
 @dataclass(frozen=True)
@@ -1901,9 +1902,11 @@ class ImageDenoisePipeline(ImageUpscalePipeline):
             raise PipelineError("지원하지 않는 이미지 노이즈 제거 장치입니다.")
         if not 0 <= self.settings.detail_preserve <= 100:
             raise PipelineError("원본 유지 비율은 0~100이어야 합니다.")
-        level = self.settings.line_gloss_protect
-        if not isinstance(level, int) or isinstance(level, bool) or not 0 <= level <= 100:
-            raise PipelineError('선·광택 보호 강도는 0~100의 정수여야 합니다.')
+        try:
+            validate_regions(self.settings.saturation_regions, SATURATION_REGIONS, '채도 영역')
+            validate_regions(self.settings.brightness_regions, BRIGHTNESS_REGIONS, '밝기 영역')
+        except ValueError as exc:
+            raise PipelineError(str(exc)) from exc
         return super().validate()
 
     def _collect_inputs(self) -> list[Path]:
@@ -1938,13 +1941,12 @@ class ImageDenoisePipeline(ImageUpscalePipeline):
         graph = (f"[0:v]format=rgba,split=3[c][orig][a];[c]{denoise},format=rgb24[clean];"
                  f"[orig]format=rgb24[original];[clean][original]blend=all_expr='A*{1-weight:.4f}+B*{weight:.4f}'[rgb];"
                  "[a]alphaextract[alpha];[rgb][alpha]alphamerge[out]")
-        if self.settings.line_gloss_protect:
-            mild = ('hwupload,nlmeans_vulkan=s=1.2:p=7:r=15,hwdownload,format=rgba'
-                    if self.settings.denoise_device == 'nvidia' else 'format=rgb24,nlmeans=s=1.2:p=7:r=15')
-            graph = protection_graph(denoise, mild, self.settings.line_gloss_protect, self.settings.detail_preserve)
-            self.log(f'선·광택 보호: {self.settings.line_gloss_protect}% / 선 경계 + 완만한 명암 선택 보존')
-            if self.settings.denoise_device == 'nvidia':
-                self.log('두 노이즈 필터: NVIDIA Vulkan / 보호 마스크·16비트 합성: CPU / 추가 모델 불필요')
+        saturation = validate_regions(self.settings.saturation_regions, SATURATION_REGIONS, '채도 영역')
+        brightness = validate_regions(self.settings.brightness_regions, BRIGHTNESS_REGIONS, '밝기 영역')
+        if saturation != SATURATION_REGIONS or brightness != BRIGHTNESS_REGIONS:
+            graph = region_graph(denoise, saturation, brightness, self.settings.detail_preserve)
+            self.log(f'노이즈 적용 영역: 채도 {", ".join(saturation)} AND 밝기 {", ".join(brightness)}')
+            self.log('선택 밖 원본 유지 / 경계 ±5% 부드럽게 / 영역 계산·합성 CPU')
         command.extend(["-filter_complex", graph, "-map", "[out]"])
         self.log(f"원본 유지: {self.settings.detail_preserve}%")
         command.extend(["-frames:v", "1", "-c:v", "png", str(target)])

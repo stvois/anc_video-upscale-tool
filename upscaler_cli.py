@@ -52,7 +52,9 @@ def parser():
         command.add_argument('--background', action='store_true', help='Return a durable job ID immediately')
         command.add_argument('--events', action='store_true', help='Emit NDJSON progress and final result')
         for key, definition in schema['properties'].items():
-            if definition['type'] == 'object':
+            if definition['type'] == 'array':
+                command.add_argument('--' + key.replace('_', '-'), nargs='+', choices=definition['items']['enum'])
+            elif definition['type'] == 'object':
                 command.add_argument('--' + key, type=json.loads, help='JSON object; see options schema')
             elif definition['type'] == 'boolean':
                 command.add_argument('--' + key.replace('_', '-'), action=argparse.BooleanOptionalAction, default=None)

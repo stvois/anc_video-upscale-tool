@@ -24,7 +24,7 @@ PowerShell에서 포터블 폴더를 연 뒤 실행합니다. 한글·공백 경
 
 # 이미지 확대 / 이미지 노이즈 제거 / 이미지 보정
 ./VideoUpscalerCLI.exe upscale-image --input "D:/VideoWork/원본.png" --output "D:/VideoWork/확대.png"
-./VideoUpscalerCLI.exe denoise-image --input "D:/VideoWork/원본.png" --output "D:/VideoWork/클린.png" --device nvidia --strength high --line-gloss-protect 70
+./VideoUpscalerCLI.exe denoise-image --input "D:/VideoWork/원본.png" --output "D:/VideoWork/클린.png" --device nvidia --strength high --saturation-regions low --brightness-regions dark
 ./VideoUpscalerCLI.exe prepare-image --input "D:/VideoWork/원본.png" --output "D:/VideoWork/보정.png" --adjustments '{"gamma":1.08,"highlights":-10,"saturation":110,"shadow_lift":8}'
 ```
 
@@ -44,24 +44,32 @@ Windows PowerShell 5에서 JSON 문자열의 따옴표가 잘못 전달되면 `-
 
 영상 형식은 `prores-lt`, `mp4-h264`, `mp4-h265`, `mp4-h265-10`, `mkv-h265`, `mkv-h265-10`입니다. 영상 노이즈 제거는 기존 GUI와 같이 MOV/MP4를 지원하며 HEVC는 `mp4-h265-10`을 사용합니다. 고정밀 AI는 10비트 출력만 받으며 FP16/스트리밍은 NVIDIA CUDA를 사용하고 노이즈 제거/RIFE를 끈 상태로 실행합니다. 스트리밍의 캐시는 꺼집니다. GPU 필터와 하드웨어 인코딩은 서로 다른 옵션입니다.
 
-## 이미지 노이즈 제거의 선·광택 보호
+## 이미지 노이즈 제거의 채도·밝기 영역 선택
 
-GUI의 **선·광택 보호** 체크와 같은 옵션은 CLI `--line-gloss-protect 70`, MCP/JSON `options.line_gloss_protect: 70`입니다. 0은 끔(기본), 1~100은 보호 강도이며 GUI는 40/70/100%를 제공합니다. 시작 조합은 **노이즈 강하게 + 선·광택 보호 70 + 원본 유지 0**입니다. 단일 이미지와 폴더 일괄 처리에 모두 적용됩니다.
+GUI에서 **채도 영역(고채도·중채도·저채도)**과 **밝기 영역(밝음·중간·어두움)**을 체크합니다. 기본은 모두 체크되어 전체에 적용됩니다. 그룹마다 최소 한 개를 선택하며, 그룹 안 여러 체크는 합집합(OR), 채도와 밝기 그룹 사이는 교집합(AND)입니다. 예를 들어 저채도+어두움은 어둡고 채도가 낮은 영역에만 적용합니다. 이는 노이즈를 제거할 영역이며, 선택 밖은 원본 처리 픽셀을 유지합니다. 8비트 PNG 기준으로 확인했으며 JPG/WebP는 최종 저장 압축 때문에 선택 밖 픽셀도 바뀔 수 있습니다. 기존 이미지 노이즈 제거와 같이 중간 처리는 8비트입니다.
 
-강하게 정리한 결과에 약하게 노이즈를 제거한 기준 이미지의 가는 선과 완만한 명암을 선택적으로 반영합니다. 전체 원본을 섞는 `preserve`와 별도입니다. 강도를 높이면 일부 무늬·얼룩도 돌아올 수 있으므로 원본과 비교하세요. 의미를 이해하는 인물/의상 분할 기능은 아니며 모든 노이즈와 표현을 완전히 구별하지는 못합니다.
-
-NVIDIA 모드에서는 **두 노이즈 필터가 Vulkan GPU**, 보호 마스크 계산과 16비트 RGB 합성은 **CPU**에서 처리됩니다. CPU 모드에서도 동일한 보호 계산을 사용합니다. 추가 CUDA/PyTorch 엔진이나 새 모델 다운로드는 필요 없습니다. 기존 필터보다 처리량이 늘어납니다. 최종 출력 형식·원본 해상도·알파 보존 정책은 그대로입니다.
+```powershell
+./VideoUpscalerCLI.exe denoise-image --input "D:/VideoWork/원본.png" --output "D:/VideoWork/클린.png" --device nvidia --strength high --saturation-regions low medium --brightness-regions dark
+```
 
 ```json
 {
   "action": "denoise-image",
   "input": "D:/VideoWork/원본.png",
-  "output": "D:/VideoWork/클린_보호.png",
-  "options": {"strength": "high", "device": "nvidia", "line_gloss_protect": 70, "preserve": 0}
+  "output": "D:/VideoWork/클린.png",
+  "options": {
+    "strength": "high", "device": "nvidia", "preserve": 0,
+    "saturation_regions": ["low", "medium"],
+    "brightness_regions": ["dark"]
+  }
 }
 ```
 
-MCP 서버 버전은 1.1.0입니다. 기존 연결의 도구 스키마가 갱신되지 않았다면 클라이언트를 재연결해 `upscaler_options`에서 새 옵션을 확인하세요.
+채도는 원본 RGB의 HSV 채도이며 기준은 25%/65%, 밝기는 RGB 가중 표시 밝기(0.2126R+0.7152G+0.0722B)이며 기준은 25%/70%입니다. 각 경계 앞뒤 5%p에서는 부드럽게 섞어 갑작스러운 이음매를 줄입니다. 따라서 경계에 걸친 색·밝기는 부분적으로 처리됩니다. 선·광택을 인식하는 기능은 아니므로 선택한 영역 안의 세부 표현은 여전히 부드러워질 수 있습니다.
+
+원본 유지는 선택 영역 안의 제거 강도를 조절하는 기존 혼합 옵션입니다. 원본 유지 100%는 전체 원본과 같고, 원본 유지 0%는 선택 영역에 제거 결과를 그대로 반영합니다. NVIDIA 모드의 노이즈 필터는 Vulkan GPU, 영역 계산·합성은 CPU에서 실행합니다. 전체 이미지의 노이즈 결과를 계산한 뒤 영역을 합성하므로 작은 영역 선택이 처리 시간 단축을 보장하지는 않습니다. 추가 모델 다운로드는 없습니다. 단일 파일·폴더 작업 모두 지원합니다.
+
+MCP 서버 버전은 1.2.0입니다. 이전 선·광택 보호 옵션은 삭제되었습니다. 기존 클라이언트를 재연결한 뒤 `upscaler_options`에서 두 영역 배열을 확인하세요.
 
 ## JSON 설정과 작업 관리
 

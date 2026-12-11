@@ -122,7 +122,8 @@ Windows 사용자명에 비 ASCII 문자가 있으면 %PUBLIC%\VideoUpscalerAI�
 - examples\mcp: 연결 설정 예시. 기존 클라이언트 설정에 필요한 항목만 병합합니다.
 - GUI/외부 처리는 한 번에 하나. 기존 결과는 기본 보호하며 완성된 결과만 게시합니다.
 
-이미지 노이즈 제거 - 선·광택 보호:
-- 체크 후 보통 70%부터 비교. 강하게 + 보호 70% + 원본 유지 끔 조합으로 시험하세요. 기본은 끔입니다.
-- NVIDIA Vulkan/CPU 지원. NVIDIA에서는 두 노이즈 필터 GPU, 보호 마스크/합성은 CPU. 추가 모델 불필요.
-- CLI --line-gloss-protect 70 / MCP options.line_gloss_protect=70. 버전 1.1.0.
+이미지 노이즈 제거 - 채도·밝기 영역 선택:
+- 채도 고/중/저, 밝기 밝음/중간/어두움을 체크. 기본 모두 체크=전체. 각 그룹 최소 한 개 선택.
+- 그룹 안은 합집합(OR), 채도×밝기는 교집합(AND). 선택 밖 원본 유지, 경계는 부드럽게 연결.
+- NVIDIA: 노이즈 GPU, 영역 계산·합성 CPU. 추가 모델 불필요. 선택 영역 안 선도 부드러워질 수 있습니다.
+- CLI --saturation-regions low medium --brightness-regions dark / MCP 두 배열 사용. 버전 1.2.0.

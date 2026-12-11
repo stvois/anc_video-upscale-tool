@@ -18,7 +18,7 @@ import video_upscaler_core as core
 from image_adjustments import CONTROLS, ImageAdjustments
 from processing_lock import file_lock, processing_lock
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 TERMINAL = {'completed', 'failed', 'cancelled'}
 VIDEO_FORMATS = {
     'prores-lt': ('prores422', '.mov'),
@@ -38,6 +38,11 @@ def number(low, high, default, integer=False):
 
 def flag(default=False):
     return {'type': 'boolean', 'default': default}
+
+
+def regions(values, description):
+    return {'type': 'array', 'items': {'type': 'string', 'enum': list(values)}, 'minItems': 1,
+            'uniqueItems': True, 'default': list(values), 'description': description}
 
 
 def obj(properties):
@@ -67,8 +72,8 @@ SCHEMAS = {
         'glow_color': choice(['blue', 'red', 'yellow', 'magenta', 'all'], 'blue'), 'preserve': number(0, 100, 0, True)}),
     'denoise-image': obj({**IMAGE, 'strength': choice(['low', 'medium', 'high'], 'low'),
         'device': choice(['nvidia', 'cpu'], 'nvidia'), 'preserve': number(0, 100, 0, True),
-        'line_gloss_protect': {**number(0, 100, 0, True),
-            'description': 'Selective line and soft-gloss protection: 0 off, 70 recommended starting value. Noise filters run on the selected device; mask/blending run on CPU. Not a global raw-original blend.'},
+        'saturation_regions': regions(['low', 'medium', 'high'], 'HSV saturation regions to denoise. Multiple selections are OR. Combined with brightness_regions by AND. All by default.'),
+        'brightness_regions': regions(['dark', 'medium', 'bright'], 'Display-luma regions to denoise. Multiple selections are OR. Combined with saturation_regions by AND. All by default.'),
         'alpha': choice(['remove', 'preserve'], 'preserve')}),
     'prepare-image': obj({**IMAGE, 'format': choice(['png', 'png16', 'jpg', 'webp'], 'png'),
         'adjustments': obj({k: number(low, high, default) for k, _, low, high, default, _ in CONTROLS})}),
@@ -113,6 +118,13 @@ def atomic_json(path, value):
 
 def validate_value(value, schema, name):
     kind = schema['type']
+    if kind == 'array':
+        if not isinstance(value, list) or len(value) < schema.get('minItems', 0):
+            raise ValueError(f'{name}: select at least one region')
+        checked = [validate_value(item, schema['items'], name) for item in value]
+        if len(set(checked)) != len(checked):
+            raise ValueError(f'{name}: duplicate regions')
+        return checked
     if kind == 'object':
         if not isinstance(value, dict):
             raise ValueError(f'{name} must be an object')
@@ -228,7 +240,7 @@ def make_pipeline(spec, output, log, progress, cancel_event):
         elif action == 'denoise-image':
             settings = core.ImageUpscaleSettings(**common, scale=1, backend='denoise', denoise=o['strength'],
                 denoise_device=o['device'], detail_preserve=o['preserve'], remove_alpha=o['alpha'] == 'remove',
-                line_gloss_protect=o['line_gloss_protect'])
+                saturation_regions=tuple(o['saturation_regions']), brightness_regions=tuple(o['brightness_regions']))
             cls = core.ImageDenoisePipeline
         else:
             settings = core.ImageUpscaleSettings(**common, scale=1, backend='prep', prep_png16=o['format'] == 'png16',

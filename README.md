@@ -6,7 +6,7 @@ Windows용 로컬 영상·이미지 업스케일링 GUI입니다. Python GUI에�
 
 기존 GUI는 그대로 유지하며, 포터블의 `VideoUpscalerCLI.exe`로 Claude Code·Claude Desktop·Codex에서 외부 제어할 수 있습니다. 다섯 가지 처리 기능, JSON 설정, 백그라운드 실행, 작업 조회·취소를 지원합니다. 로컬 stdio MCP 서버도 같은 실행 파일에 포함됩니다. [외부 제어 사용법과 연결 설정](docs/EXTERNAL_CONTROL_KO.md)을 참고하세요.
 
-이미지 노이즈 제거의 **선·광택 보호**는 가는 선과 완만한 광택을 선택적으로 보존합니다. GUI 체크 또는 CLI/MCP `line_gloss_protect`(0~100)를 사용하며 NVIDIA Vulkan·CPU를 지원합니다. 노이즈 필터는 선택 장치, 보호 합성은 CPU입니다.
+이미지 노이즈 제거는 **채도 영역(고·중·저)**과 **밝기 영역(밝음·중간·어두움)**을 여러 개 선택할 수 있습니다. 그룹 안은 OR, 두 그룹 사이는 AND이며 모두 체크하면 전체에 적용됩니다. CLI/MCP는 `saturation_regions`와 `brightness_regions` 배열을 사용합니다. NVIDIA Vulkan·CPU를 지원하며 영역 계산·합성은 CPU입니다.
 
 ## 주요 기능
 
