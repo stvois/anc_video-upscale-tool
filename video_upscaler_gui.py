@@ -18,6 +18,7 @@ from tkinter import (
     X,
     BooleanVar,
     Button,
+    Canvas,
     Checkbutton,
     DoubleVar,
     Entry,
@@ -30,6 +31,7 @@ from tkinter import (
     ttk,
 )
 from tkinter import filedialog, messagebox, scrolledtext
+from batch_queue import BatchQueueMixin
 from image_adjustments import CONTROLS,ImageAdjustments
 from preparation_presets import PreparationPresets
 from windows_file_drop import WindowsFileDrop
@@ -100,7 +102,7 @@ CLEAN_STRENGTHS = {
 CLEAN_CODECS = {"H.265 10비트 (권장)": "h265", "H.264 (호환성 우선)": "h264", "MOV Apple ProRes 422 LT": "prores422"}
 
 
-class VideoUpscalerApp:
+class VideoUpscalerApp(BatchQueueMixin):
     def __init__(self, root: Tk) -> None:
         self.root = root
         self.root.title("AI 영상 클린·업스케일러")
@@ -203,7 +205,12 @@ class VideoUpscalerApp:
         self.image_selection_counts = {key: StringVar(value='파일 선택: Ctrl/Shift 다중 선택 · 여러 이미지 드래그 가능') for key in self.image_selections}
         for key, variable in (('image', self.image_input_path), ('denoise', self.denoise_image_input), ('prep', self.prep_input)):
             variable.trace_add('write', lambda *_, key=key: self._clear_image_selection(key))
+        self.video_selections = {'video': (), 'clean': ()}
+        for key, variable in (('video',self.input_path),('clean',self.clean_input_path)):
+            variable.trace_add('write',lambda *_,key=key:self.video_selections.__setitem__(key,()))
         self._build_ui()
+        self._build_work_lists()
+        self.root.bind('<Configure>',lambda event:self.root.after_idle(self._resize_tab_viewport) if event.widget is self.root else None,add='+')
         self._sync_bitrate_controls()
         self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self.root.after_idle(self._fit_layout))
         self.root.after_idle(self._fit_layout)
@@ -248,8 +255,17 @@ class VideoUpscalerApp:
         Label(outer,text='탐색기 파일/폴더를 이 창에 끌어놓으면 현재 탭에 입력됩니다. 비교 탭은 A/B 파일 2개도 지원합니다.',
               anchor='w',fg='#2f5d80').pack(fill=X,pady=(0,5))
 
-        self.notebook = ttk.Notebook(outer)
-        self.notebook.pack(fill=X)
+        tabs = Frame(outer)
+        tabs.pack(fill=X)
+        self.tab_canvas = Canvas(tabs, highlightthickness=0)
+        self.tab_canvas.pack(side=LEFT,fill=X,expand=True)
+        tab_scroll = ttk.Scrollbar(tabs,orient='vertical',command=self.tab_canvas.yview)
+        tab_scroll.pack(side=RIGHT,fill='y')
+        self.tab_canvas.configure(yscrollcommand=tab_scroll.set)
+        self.notebook = ttk.Notebook(self.tab_canvas)
+        self.tab_window = self.tab_canvas.create_window(0,0,anchor='nw',window=self.notebook)
+        self.tab_canvas.bind('<Configure>',lambda event:self.tab_canvas.itemconfigure(self.tab_window,width=event.width))
+        self.root.bind('<MouseWheel>',self._scroll_work_tab,add='+')
         self.video_tab = Frame(self.notebook, padx=10, pady=10)
         self.image_tab = Frame(self.notebook, padx=10, pady=10)
         self.clean_tab = Frame(self.notebook, padx=10, pady=10)
@@ -300,9 +316,28 @@ class VideoUpscalerApp:
         active = self.notebook.nametowidget(selected)
         self.notebook.configure(height=active.winfo_reqheight())
         self.root.update_idletasks()
+        desired = self.notebook.winfo_reqheight()
+        overhead = self.root.winfo_reqheight() - self.tab_canvas.winfo_reqheight()
+        available = max(180, self.root.winfo_screenheight()-100-overhead)
+        self.tab_canvas.configure(height=min(desired,available),scrollregion=(0,0,self.notebook.winfo_width(),desired))
+        self.root.update_idletasks()
         height = min(max(self.root.winfo_height(), self.root.winfo_reqheight()),
                      self.root.winfo_screenheight()-100)
         self.root.geometry(f"{max(860, self.root.winfo_width())}x{height}")
+
+    def _scroll_work_tab(self,event):
+        widget=event.widget
+        if str(widget).startswith(str(self.notebook)) and widget.winfo_class()!='Treeview':
+            self.tab_canvas.yview_scroll(-int(event.delta/120),'units')
+            return 'break'
+
+    def _resize_tab_viewport(self):
+        desired=self.notebook.winfo_reqheight()
+        overhead=self.root.winfo_reqheight()-self.tab_canvas.winfo_reqheight()
+        height=max(120,min(desired,self.root.winfo_height()-overhead))
+        if abs(int(self.tab_canvas.cget('height'))-height)>1:
+            self.tab_canvas.configure(height=height)
+        self.tab_canvas.configure(scrollregion=(0,0,self.notebook.winfo_width(),desired))
 
     def _build_video_tab(self) -> None:
         files = LabelFrame(self.video_tab, text="영상 파일", padx=10, pady=8)
@@ -816,24 +851,7 @@ class VideoUpscalerApp:
         )
 
     def _choose_input(self) -> None:
-        path = filedialog.askopenfilename(
-            title="업스케일할 영상 선택",
-            filetypes=[("영상 파일", "*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.ts *.mts"), ("모든 파일", "*.*")],
-        )
-        if not path:
-            return
-        self.input_path.set(path)
-        self._set_default_output()
-        self.video_info_text.set("영상 정보를 분석하는 중...")
-
-        def probe_worker() -> None:
-            try:
-                info = probe_video(path)
-                self.events.put(("probe", info))
-            except Exception as exc:  # UI boundary
-                self.events.put(("probe_error", str(exc)))
-
-        threading.Thread(target=probe_worker, daemon=True).start()
+        self._choose_video_files('video')
 
     def _output_suffix(self) -> str:
         return OUTPUT_FORMATS[self.output_format.get()][1]
@@ -842,6 +860,8 @@ class VideoUpscalerApp:
         if not self.input_path.get():
             return
         source = Path(self.input_path.get())
+        if self.video_selections['video']:
+            self.output_path.set(str(source.parent / f'selected_video_upscaled_{SCALES[self.scale.get()]}x')); return
         self.output_path.set(str(source.with_name(f"{source.stem}_upscaled_{SCALES[self.scale.get()]}x{self._output_suffix()}")))
 
     def _refresh_output_hint(self, *_args) -> None:
@@ -863,7 +883,7 @@ class VideoUpscalerApp:
     def _on_output_format_change(self, *_args) -> None:
         self._sync_bitrate_controls()
         self._refresh_output_hint()
-        if self.output_path.get():
+        if self.output_path.get() and not self.video_selections['video']:
             self.output_path.set(str(Path(self.output_path.get()).with_suffix(self._output_suffix())))
 
     def _clean_suffix(self) -> str:
@@ -871,7 +891,7 @@ class VideoUpscalerApp:
 
     def _on_clean_format_change(self, *_args) -> None:
         self._sync_bitrate_controls()
-        if self.clean_output_path.get():
+        if self.clean_output_path.get() and not self.video_selections['clean']:
             self.clean_output_path.set(str(Path(self.clean_output_path.get()).with_suffix(self._clean_suffix())))
 
     def _sync_bitrate_controls(self) -> None:
@@ -898,6 +918,10 @@ class VideoUpscalerApp:
             self.clean_filter_device.set('CPU (기존 방식)')
 
     def _choose_output(self) -> None:
+        if self.video_selections['video']:
+            path = filedialog.askdirectory(title='영상 결과 폴더 선택')
+            if path: self.output_path.set(path)
+            return
         initial = self.output_path.get()
         suffix = self._output_suffix()
         path = filedialog.asksaveasfilename(
@@ -931,26 +955,13 @@ class VideoUpscalerApp:
         )
 
     def _choose_clean_input(self) -> None:
-        path = filedialog.askopenfilename(
-            title="노이즈를 제거할 영상 선택",
-            filetypes=[("영상 파일", "*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.ts *.mts"), ("모든 파일", "*.*")],
-        )
-        if not path:
-            return
-        self.clean_input_path.set(path)
-        source = Path(path)
-        self.clean_output_path.set(str(source.with_name(f"{source.stem}_clean{self._clean_suffix()}")))
-        self.clean_info_text.set("영상 정보를 분석하는 중...")
-
-        def worker() -> None:
-            try:
-                self.events.put(("clean_probe", probe_video(path)))
-            except Exception as exc:
-                self.events.put(("clean_probe_error", str(exc)))
-
-        threading.Thread(target=worker, daemon=True).start()
+        self._choose_video_files('clean')
 
     def _choose_clean_output(self) -> None:
+        if self.video_selections['clean']:
+            path = filedialog.askdirectory(title='영상 결과 폴더 선택')
+            if path: self.clean_output_path.set(path)
+            return
         initial = self.clean_output_path.get()
         suffix = self._clean_suffix()
         path = filedialog.asksaveasfilename(
@@ -1000,13 +1011,13 @@ class VideoUpscalerApp:
         if paths:
             self._set_image_selection(key, paths)
 
-    def _set_image_selection(self, key, paths):
+    def _set_image_selection(self, key, paths, force_batch=False):
         paths = tuple(dict.fromkeys(str(Path(p).resolve()) for p in paths))
-        if any(not Path(p).is_file() or Path(p).suffix.lower() not in IMAGE_EXTENSIONS for p in paths):
+        if not paths or any(not Path(p).is_file() or Path(p).suffix.lower() not in IMAGE_EXTENSIONS for p in paths):
             raise ValueError('여러 파일 선택에는 이미지 파일만 넣어주세요.')
         variable = {'image': self.image_input_path, 'denoise': self.denoise_image_input, 'prep': self.prep_input}[key]
         variable.set(paths[0])
-        self.image_selections[key] = paths if len(paths) > 1 else ()
+        self.image_selections[key] = paths if force_batch or len(paths) > 1 else ()
         self.image_selection_counts[key].set(f'선택한 이미지 {len(paths):,}개 · 입력란에는 첫 번째 파일 표시')
         if key == 'image':
             self.image_input_kind.set('files' if len(paths)>1 else 'file')
@@ -1014,6 +1025,7 @@ class VideoUpscalerApp:
             self.image_info_text.set(f'이미지 {len(paths):,}개 선택 · 같은 설정으로 처리')
         elif key == 'denoise': self._default_denoise_image_output()
         else: self._default_preparation_output()
+        self._schedule_queue_refresh()
 
     def _choose_image_file(self) -> None:
         self._choose_image_files('image')
@@ -1110,51 +1122,21 @@ class VideoUpscalerApp:
             self._start_video()
 
     def _start_video(self) -> None:
-        if self.worker and self.worker.is_alive():
-            return
-        if not self.input_path.get() or not Path(self.input_path.get()).is_file():
-            messagebox.showerror("입력 영상 없음", "올바른 입력 영상을 선택해 주세요.")
-            return
-        if not self.output_path.get():
-            messagebox.showerror("출력 경로 없음", "출력 영상 경로를 선택해 주세요.")
-            return
-        self.cancel_event.clear()
-        self.progress_value.set(0)
-        self.run_button.config(state="disabled")
-        self.stop_button.config(state="normal")
-        self.status_text.set("작업 준비 중")
-        try:
-            settings = self._settings()
-        except ValueError:
-            self._set_idle()
-            messagebox.showerror("비트레이트 입력 오류", "최소 Mbps는 0 이상의 숫자로 입력하세요.")
-            return
+        self._start_video_queue('video')
 
-        def emit_log(message: str) -> None:
-            self.events.put(("log", message))
-
-        def emit_progress(value: float, message: str) -> None:
-            self.events.put(("progress", (value, message)))
-
-        def worker() -> None:
-            try:
-                self.pipeline = VideoUpscalePipeline(settings, emit_log, emit_progress, self.cancel_event)
-                with processing_lock():
-                    result = self.pipeline.run()
-                self.events.put(('comparison_pair', (settings.input_path,str(result))))
-                self.events.put(("complete", str(result)))
-            except PipelineCancelled as exc:
-                self.events.put(("cancelled", str(exc)))
-            except (PipelineError, OSError, ValueError) as exc:
-                self.events.put(("error", str(exc)))
-            except Exception as exc:  # UI boundary
-                self.events.put(("error", f"예상하지 못한 오류: {exc}"))
-            finally:
-                self.pipeline = None
-
-        self.worker = threading.Thread(target=worker, daemon=True)
-        self._begin_timing()
-        self.worker.start()
+    def _denoise_image_settings(self):
+        return ImageUpscaleSettings(
+            input_path=self.denoise_image_input.get().strip(), input_paths=self.image_selections["denoise"], output_path=self.denoise_image_output.get().strip(), scale=1, backend="denoise",
+            denoise=DENOISE_MODES[self.denoise_image_strength.get()],
+            output_format=IMAGE_OUTPUT_FORMATS[self.denoise_image_format.get()],
+            quality=IMAGE_QUALITY[self.denoise_image_quality.get()],
+            overwrite=self.denoise_image_overwrite.get(),
+            denoise_device=IMAGE_DENOISE_DEVICES[self.denoise_image_device.get()],
+            detail_preserve=ORIGINAL_KEEP[self.denoise_image_original.get()],
+            saturation_regions=tuple(value for value, selected in self.denoise_image_saturation.items() if selected.get()),
+            brightness_regions=tuple(value for value, selected in self.denoise_image_brightness.items() if selected.get()),
+            protect_line_width=LINE_WIDTH_OPTIONS[self.denoise_image_line_width.get()],
+        )
 
     def _start_image(self, denoise_only: bool = False, prep_only: bool = False) -> None:
         if self.worker and self.worker.is_alive():
@@ -1177,18 +1159,16 @@ class VideoUpscalerApp:
         self.run_button.config(state="disabled")
         self.stop_button.config(state="normal")
         self.status_text.set("이미지 작업 준비 중")
-        settings = prep_settings if prep_only else (ImageUpscaleSettings(
-            input_path=str(source), input_paths=self.image_selections["denoise"], output_path=raw_output.strip(), scale=1, backend="denoise",
-            denoise=DENOISE_MODES[self.denoise_image_strength.get()],
-            output_format=IMAGE_OUTPUT_FORMATS[self.denoise_image_format.get()],
-            quality=IMAGE_QUALITY[self.denoise_image_quality.get()],
-            overwrite=self.denoise_image_overwrite.get(),
-            denoise_device=IMAGE_DENOISE_DEVICES[self.denoise_image_device.get()],
-            detail_preserve=ORIGINAL_KEEP[self.denoise_image_original.get()],
-            saturation_regions=tuple(value for value, selected in self.denoise_image_saturation.items() if selected.get()),
-            brightness_regions=tuple(value for value, selected in self.denoise_image_brightness.items() if selected.get()),
-            protect_line_width=LINE_WIDTH_OPTIONS[self.denoise_image_line_width.get()],
-        ) if denoise_only else self._image_settings())
+        settings = prep_settings if prep_only else (self._denoise_image_settings() if denoise_only else self._image_settings())
+
+        key = 'prep' if prep_only else 'denoise' if denoise_only else 'image'
+        preview = self._image_queue_pipeline(key)
+        try:
+            inputs = preview._collect_inputs()
+            self._show_queue_pairs(key,[(str(a),str(b)) for a,b in zip(inputs,preview._targets(inputs))],reset=True)
+        except (OSError,ValueError,PipelineError) as exc:
+            self._set_idle(); messagebox.showerror('이미지 목록',str(exc)); return
+        self._active_queue = key
 
         def emit_log(message: str) -> None:
             self.events.put(("log", message))
@@ -1200,6 +1180,7 @@ class VideoUpscalerApp:
             try:
                 pipeline_type = ImagePreparationPipeline if prep_only else ImageDenoisePipeline if denoise_only else ImageUpscalePipeline
                 self.pipeline = pipeline_type(settings, emit_log, emit_progress, self.cancel_event)
+                self.pipeline.item_event = lambda source,target,state: self.events.put(('queue_item',(key,str(source),str(target),state)))
                 with processing_lock():
                     results = self.pipeline.run()
                 inputs = self.pipeline._collect_inputs() if results else []
@@ -1230,51 +1211,7 @@ class VideoUpscalerApp:
         self.worker.start()
 
     def _start_clean(self) -> None:
-        if self.worker and self.worker.is_alive():
-            return
-        if not self.clean_input_path.get() or not Path(self.clean_input_path.get()).is_file():
-            messagebox.showerror("입력 영상 없음", "노이즈를 제거할 영상을 선택해 주세요.")
-            return
-        if not self.clean_output_path.get():
-            messagebox.showerror("출력 경로 없음", "클린 영상의 출력 경로를 선택해 주세요.")
-            return
-        self.cancel_event.clear()
-        self.progress_value.set(0)
-        self.run_button.config(state="disabled")
-        self.stop_button.config(state="normal")
-        self.status_text.set("노이즈 제거 준비 중")
-        try:
-            settings = self._clean_settings()
-        except ValueError:
-            self._set_idle()
-            messagebox.showerror("비트레이트 입력 오류", "최소 Mbps는 0 이상의 숫자로 입력하세요.")
-            return
-
-        def emit_log(message: str) -> None:
-            self.events.put(("log", message))
-
-        def emit_progress(value: float, message: str) -> None:
-            self.events.put(("progress", (value, message)))
-
-        def worker() -> None:
-            try:
-                self.pipeline = VideoDenoisePipeline(settings, emit_log, emit_progress, self.cancel_event)
-                with processing_lock():
-                    result = self.pipeline.run()
-                self.events.put(('comparison_pair', (settings.input_path,str(result))))
-                self.events.put(("clean_complete", str(result)))
-            except PipelineCancelled as exc:
-                self.events.put(("cancelled", str(exc)))
-            except (PipelineError, OSError, ValueError) as exc:
-                self.events.put(("error", str(exc)))
-            except Exception as exc:
-                self.events.put(("error", f"예상하지 못한 노이즈 제거 오류: {exc}"))
-            finally:
-                self.pipeline = None
-
-        self.worker = threading.Thread(target=worker, daemon=True)
-        self._begin_timing()
-        self.worker.start()
+        self._start_video_queue('clean')
 
     def _stop(self) -> None:
         if not (self.worker and self.worker.is_alive()):
@@ -1374,12 +1311,12 @@ class VideoUpscalerApp:
             output = Path(self.denoise_image_output.get())
             target = output if self.image_selections['denoise'] or Path(self.denoise_image_input.get()).is_dir() else output.parent
         elif self._is_clean_tab() and self.clean_output_path.get():
-            target = Path(self.clean_output_path.get()).parent
+            target = Path(self.clean_output_path.get()) if self.video_selections['clean'] else Path(self.clean_output_path.get()).parent
         elif self._is_image_tab() and self.image_output_path.get():
             image_output = Path(self.image_output_path.get())
             target = image_output if self.image_selections['image'] or Path(self.image_input_path.get()).is_dir() else image_output.parent
         else:
-            target = Path(self.output_path.get()).parent if self.output_path.get() else APP_DIR
+            target = (Path(self.output_path.get()) if self.video_selections['video'] else Path(self.output_path.get()).parent) if self.output_path.get() else APP_DIR
         target.mkdir(parents=True, exist_ok=True)
         os.startfile(str(target))
 
@@ -1409,11 +1346,15 @@ class VideoUpscalerApp:
                 return True
             if len(paths)>1:
                 key = {str(self.image_tab): 'image', str(self.denoise_image_tab): 'denoise', str(self.prep_tab): 'prep'}.get(tab)
-                if key is None: raise ValueError('영상 탭에는 영상 파일 하나를 넣어주세요.')
-                self._set_image_selection(key, paths)
-                self.status_text.set(f'이미지 {len(self.image_selections[key])}개 입력 완료 · 출력 폴더를 확인하세요.')
+                if key is None: key = {str(self.video_tab): 'video', str(self.clean_tab): 'clean'}.get(tab)
+                if key is None: raise ValueError('작업 탭을 선택하세요.')
+                self._append_queue_files(key, paths)
+                self.status_text.set('여러 파일 입력 완료 · 아래 작업 목록과 출력 폴더를 확인하세요.')
                 return True
             path=paths[0]
+            key = {str(self.video_tab): 'video', str(self.clean_tab): 'clean', str(self.image_tab): 'image', str(self.denoise_image_tab): 'denoise', str(self.prep_tab): 'prep'}.get(tab)
+            if key and path.is_file() and (self.video_selections.get(key) or self.image_selections.get(key)):
+                self._append_queue_files(key,paths); return True
             if tab in (str(self.video_tab),str(self.clean_tab)):
                 if not path.is_file() or kind(path)!='video':raise ValueError('현재 탭에는 영상 파일을 넣어주세요. 이미지는 이미지 작업 탭에서 넣습니다.')
                 if tab==str(self.video_tab):self.load_external_path(str(path))
@@ -1490,7 +1431,13 @@ class VideoUpscalerApp:
                 event, payload = self.events.get_nowait()
             except queue.Empty:
                 break
-            if event == 'comparison_install':
+            if event == 'queue_item':
+                self._queue_item_event(*payload)
+            elif event == 'queue_complete':
+                self.progress_value.set(100); self.status_text.set(f'영상 {payload}개 완료')
+                self._finish_queue(); self._set_idle()
+                messagebox.showinfo('영상 일괄 처리 완료',f'영상 {payload}개 처리가 완료되었습니다. 작업 목록에서 결과를 확인하세요.')
+            elif event == 'comparison_install':
                 if payload==0: messagebox.showinfo('플레이어 설치 완료','GPU 비교 플레이어가 준비되었습니다. 비교 창을 열어주세요.')
                 else: messagebox.showerror('플레이어 설치 실패','설치 로그를 확인하세요.')
             elif event == 'comparison_pair':
@@ -1537,6 +1484,7 @@ class VideoUpscalerApp:
                 self._set_idle()
                 messagebox.showinfo("업스케일 완료", f"영상 처리가 완료되었습니다.\n\n{payload}")
             elif event == "image_complete":
+                self._finish_queue()
                 result_data = payload
                 results = result_data["results"]
                 if results and result_data.get('original'):
@@ -1570,10 +1518,12 @@ class VideoUpscalerApp:
                 self._set_idle()
                 messagebox.showinfo("노이즈 제거 완료", f"클린 영상이 생성되었습니다.\n\n{payload}")
             elif event == "cancelled":
+                self._finish_queue()
                 self.status_text.set("중지됨 — 이어하기 가능 여부는 로그를 확인하세요")
                 self._append_log(str(payload))
                 self._set_idle()
             elif event == "error":
+                self._finish_queue()
                 self.status_text.set("오류")
                 self._append_log(str(payload))
                 self._set_idle()

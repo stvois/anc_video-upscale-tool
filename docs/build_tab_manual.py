@@ -112,7 +112,9 @@ class Screen(Flowable):
   Flowable.__init__(self)
   self.file=ASSETS/name;self.strips=strips;self.marks=marks
   self.imw,self.imh=PILImage.open(self.file).size
-  self.width=499;self.scale=499/self.imw
+  content_height=sum(b-a for a,b in strips)
+  self.scale=min(499/self.imw,(260 if name=='tab_video.jpg' else 330)/content_height)
+  self.width=self.imw*self.scale;self.hAlign='CENTER'
   self.height=sum(b-a for a,b in strips)*self.scale+8*(len(strips)-1)
  def draw(self):
   c=self.canv;top=self.height
@@ -145,7 +147,7 @@ add('2026년 12월 11일 기준. 드래그 입력·ProRes 422 LT·이미지 채�
 page('준비','압축을 풀고 처음 실행하기','basic')
 use('install',1,6)
 box('<b>먼저 짧게 시험하세요.</b><br/>영상 한 개나 이미지 한 장으로 결과를 확인한 뒤 긴 영상이나 폴더 전체에 적용합니다. 하단의 <b>처리 시작</b>은 현재 선택한 작업 탭을 실행합니다. 비교 탭은 <b>비교 창 열기</b>를 사용합니다.')
-convert(drag_note)
+expected.append(drag_note.text_content());add(inline(drag_note),'small')
 add('공통 작업 흐름','h')
 table([['순서','할 일'],['1. 탭 선택','영상/이미지, 확대/노이즈 제거/보정 중 목적에 맞는 탭을 엽니다.'],['2. 원본 선택','입력 파일 또는 입력 폴더를 지정합니다.'],['3. 결과 위치 지정','새 파일 이름이나 별도 결과 폴더를 지정합니다.'],['4. 옵션 확인','각 탭의 기본 사용법에 있는 시작값을 확인합니다.'],['5. 처리와 비교','처리를 시작하고, 완료되면 원본·결과 비교 탭에서 확인합니다.']],[110,389])
 add('포터블 ZIP·EXE 단독·Python 소스의 차이, 그래픽 드라이버와 추가 엔진 조건은 18쪽에 있습니다.','small')

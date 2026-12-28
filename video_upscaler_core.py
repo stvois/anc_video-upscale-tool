@@ -1558,6 +1558,7 @@ class ImageUpscalePipeline:
         self.settings = settings
         self.log = log or (lambda _message: None)
         self.progress = progress or (lambda _value, _message: None)
+        self.item_event = lambda source,target,state: None
         self.cancel_event = cancel_event or threading.Event()
         self.current_process: subprocess.Popen[str] | None = None
         self.ffmpeg = find_ffmpeg()
@@ -1889,14 +1890,18 @@ class ImageUpscalePipeline:
         self.work_root.mkdir(parents=True, exist_ok=True)
         completed: list[Path] = []
         skipped = 0
+        active = None
         try:
             for index, (source, target) in enumerate(zip(inputs, targets), start=1):
                 self._check_cancelled()
+                active = (source,target)
                 if target.exists() and not self.settings.overwrite:
+                    self.item_event(source,target,'건너뜀'); active = None
                     skipped += 1
                     self.log(f"건너뜀 (이미 존재): {target.name}")
                     self.progress(index / len(inputs), f"이미지 {index}/{len(inputs)}")
                     continue
+                self.item_event(source,target,'처리 중')
                 stage = self.work_root / f"{index:06d}"
                 stage.mkdir(parents=True, exist_ok=True)
                 info = probe_image(str(source), self.ffprobe)
@@ -1918,10 +1923,17 @@ class ImageUpscalePipeline:
                 if not target.is_file() or target.stat().st_size == 0:
                     raise PipelineError(f"결과 이미지가 생성되지 않았습니다: {target}")
                 completed.append(target)
+                self.item_event(source,target,'완료'); active = None
                 self.progress(index / len(inputs), f"이미지 {index}/{len(inputs)}")
                 shutil.rmtree(stage, ignore_errors=True)
             self.log(f"이미지 처리 완료: 생성 {len(completed):,}개, 건너뜀 {skipped:,}개")
             return completed
+        except PipelineCancelled:
+            if active: self.item_event(*active,'중지')
+            raise
+        except Exception:
+            if active: self.item_event(*active,'오류')
+            raise
         finally:
             shutil.rmtree(self.work_root, ignore_errors=True)
 
